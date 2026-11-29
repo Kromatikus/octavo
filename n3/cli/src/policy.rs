@@ -111,12 +111,12 @@ pub fn weak_seed_reason(seed: &[u8]) -> Option<String> {
 }
 
 pub const POLICY_TEXT: &str = "\
-Octavo seed policy (n3file CLI, same rule as the N2 `octavo` CLI)
+Octavo seed policy (octavo-n4 CLI; `n3file` is a compatibility alias). Same rule as the N2 `octavo` CLI
 
 A key is a 1024-bit seed: 128 bytes, stored as 256 hex digits in a 0600 file
 (the same file format as Python sneak_n2.save_seed / load_seed).
 
-1. `n3file keygen` draws the seed once from the OS CSPRNG (getrandom). It never
+1. `octavo-n4 keygen` draws the seed once from the OS CSPRNG (getrandom). It never
    redraws: if the draw fails the weak-seed rule, keygen stops with an error
    (the RNG or the policy is broken). This is the real protection.
 2. Every seed the CLI reads (keygen output or a user-supplied key file) must

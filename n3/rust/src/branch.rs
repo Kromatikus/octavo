@@ -432,4 +432,103 @@ mod tests {
         );
         assert_eq!(caught, 7, "expected to catch all 7 sampled silent mutants");
     }
+
+    /// Sweep every k×k minor of an n×n matrix by Gaussian det. Returns
+    /// (minors_checked, first_singular_description).
+    fn sweep_minors_up_to(f: &Field, m: &[Vec<u8>], max_k: usize) -> (u64, Option<String>) {
+        let n = m.len();
+        let mut checked = 0u64;
+        for k in 1..=max_k.min(n) {
+            let combs = combinations(n, k);
+            for rows in &combs {
+                for cols in &combs {
+                    checked += 1;
+                    if minor_det(f, m, rows, cols) == 0 {
+                        return (checked, Some(format!("singular {k}x{k} minor rows={rows:?} cols={cols:?}")));
+                    }
+                }
+            }
+        }
+        (checked, None)
+    }
+
+    fn cauchy_sets_ok(xs: &[u8], ys: &[u8]) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        for &v in xs.iter().chain(ys.iter()) {
+            if !seen.insert(v) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A Cauchy matrix C[i][j] = 1/(x_i + y_j) over a field, with distinct
+    /// x's, distinct y's and x ∩ y = ∅, is MDS: every square minor is a Cauchy
+    /// matrix on a subset of those sets, so every det is nonzero.
+    #[test]
+    fn chord_tie_and_cross_square_minors_are_nonsingular() {
+        let f = Field::new();
+        let chord = to_vec(&f.chord);
+        let cross = to_vec(&f.cross);
+        let xs8: Vec<u8> = (0..8).collect();
+        let ys8: Vec<u8> = (8..16).collect();
+        let xs16: Vec<u8> = (0..16).collect();
+        let ys16: Vec<u8> = (16..32).collect();
+        assert!(is_cauchy(&f, &chord, &xs8, &ys8), "chord/tie is not the published 8x8 Cauchy");
+        assert!(is_cauchy(&f, &cross, &xs16, &ys16), "cross is not the published 16x16 Cauchy");
+        assert!(cauchy_sets_ok(&xs8, &ys8) && cauchy_sets_ok(&xs16, &ys16));
+
+        // 8x8 chord (= tie): all square minors of order 1..=8. sum_{k=0}^8 C(8,k)^2 =
+        // C(16,8) = 12870 includes the trivial 0x0 minor, so 12869 remain.
+        let (n8, err8) = sweep_minors_up_to(&f, &chord, 8);
+        assert!(err8.is_none(), "chord/tie singular minor: {err8:?}");
+        assert_eq!(n8, 12869, "unexpected 8x8 minor count {n8}");
+        assert!(is_mds(&f, &chord));
+
+        // 16x16 cross: exact MDS follows from the Cauchy theorem (sets verified
+        // above). Computationally sweep every minor of order 1..=4
+        // (C(16,1)^2+...+C(16,4)^2 = 3,640,656) and the full 16x16 determinant,
+        // plus 4096 random higher-order minors.
+        let (n16, err16) = sweep_minors_up_to(&f, &cross, 4);
+        assert!(err16.is_none(), "cross singular minor: {err16:?}");
+        assert_eq!(n16, 256 + 14_400 + 313_600 + 3_312_400, "unexpected 16x16 k=1..4 count {n16}");
+        assert_ne!(det(&f, &cross), 0, "cross itself is singular");
+
+        let mut st = 0xA5A5_1234_C3C3_5678u64;
+        let mut next = || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        let pick = |n: usize, k: usize, rng: &mut dyn FnMut() -> u64| -> Vec<usize> {
+            let mut idx: Vec<usize> = (0..n).collect();
+            // partial Fisher-Yates for k items
+            for i in 0..k {
+                let j = i + (rng() as usize % (n - i));
+                idx.swap(i, j);
+            }
+            let mut v = idx[..k].to_vec();
+            v.sort();
+            v
+        };
+        let mut extra = 0u64;
+        for k in 5..=16 {
+            let trials = if k == 16 { 1 } else { 256 };
+            for _ in 0..trials {
+                let rows = pick(16, k, &mut next);
+                let cols = pick(16, k, &mut next);
+                extra += 1;
+                assert_ne!(
+                    minor_det(&f, &cross, &rows, &cols),
+                    0,
+                    "cross singular random {k}x{k} minor rows={rows:?} cols={cols:?}"
+                );
+            }
+        }
+        assert_eq!(extra, 11 * 256 + 1);
+        eprintln!(
+            "MDS sweep: chord/tie 12869/12869 (k=1..8) minors nonsingular; cross k=1..4 {n16} minors + {extra} higher-order samples + full det, all nonsingular (Cauchy theorem covers the rest)"
+        );
+    }
 }

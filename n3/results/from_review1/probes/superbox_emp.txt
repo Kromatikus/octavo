@@ -1,0 +1,16 @@
+# face super box: S2_r (8 bytes of one face) -> tie -> xor rk_(r+1) -> S_(r+1) -> chord staff matrix; empirical 2^18 pairs per case
+key 0 r 0 face 8 in-weight 1 a [00, 35, 00, 00, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [253912, 8133, 98, 1, 0]
+key 0 r 9 face 11 in-weight 1 a [00, d2, 00, 00, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [253940, 8098, 105, 1, 0]
+key 0 r 14 face 0 in-weight 1 a [00, 00, 00, 00, 00, c5, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254090, 7920, 133, 1, 0]
+key 0 r 12 face 11 in-weight 2 a [00, 00, 00, cb, 00, 72, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254005, 8012, 127, 0, 0]
+key 0 r 14 face 11 in-weight 2 a [1b, 00, 00, 07, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254048, 7980, 116, 0, 0]
+key 0 r 13 face 10 in-weight 2 a [00, 00, f5, 00, 00, 00, 00, e1]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254121, 7905, 116, 2, 0]
+key 1 r 6 face 14 in-weight 1 a [00, 00, 95, 00, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254022, 8009, 112, 1, 0]
+key 1 r 2 face 5 in-weight 1 a [00, f6, 00, 00, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [253974, 8063, 104, 3, 0]
+key 1 r 14 face 2 in-weight 1 a [00, d9, 00, 00, 00, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [253841, 8195, 107, 1, 0]
+key 1 r 10 face 4 in-weight 2 a [00, 00, 00, 00, e8, 00, 00, fc]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254174, 7867, 101, 2, 0]
+key 1 r 6 face 10 in-weight 2 a [00, 00, 00, 45, 00, ac, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [253919, 8126, 96, 3, 0]
+key 1 r 7 face 2 in-weight 2 a [36, 00, 00, 00, 1a, 00, 00, 00]: distinct out 262144 of 262144, max multiplicity 1, zero-byte hist [254030, 8000, 113, 1, 0]
+overall max multiplicity 1 (sampling floor 1 = 2^-18)
+zero bytes in 8-byte output diff, total 3145728 pairs: observed vs random-expected: 0:3048076/3048757.6 1:96308/95647.3 2:1328/1312.8 3:16/10.3 4:0/0.1
+EXIT:0

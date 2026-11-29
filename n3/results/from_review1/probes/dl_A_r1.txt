@@ -1,0 +1,62 @@
+delta 0:01 key 0 round 1 stage 5: max z 4.309 (byte 104 mask 69)
+delta 0:01 key 1 round 1 stage 5: max z 4.305 (byte 113 mask b3)
+delta 0:01 key 2 round 1 stage 5: max z 4.180 (byte 7 mask 84)
+delta 0:01 key 3 round 1 stage 5: max z 4.285 (byte 55 mask a9)
+delta 0:01,8:01 key 0 round 1 stage 5: max z 6.195 (byte 41 mask 19)
+delta 0:01,8:01 key 1 round 1 stage 5: max z 5.984 (byte 52 mask fa)
+delta 0:01,8:01 key 2 round 1 stage 5: max z 6.055 (byte 61 mask bc)
+delta 0:01,8:01 key 3 round 1 stage 5: max z 6.457 (byte 63 mask 55)
+delta 0:80 key 0 round 1 stage 5: max z 4.238 (byte 37 mask cb)
+delta 0:80 key 1 round 1 stage 5: max z 4.199 (byte 59 mask c5)
+delta 0:80 key 2 round 1 stage 5: max z 4.379 (byte 42 mask a3)
+delta 0:80 key 3 round 1 stage 5: max z 4.129 (byte 17 mask f4)
+delta 64:01 key 0 round 1 stage 5: max z 4.129 (byte 81 mask a5)
+delta 64:01 key 1 round 1 stage 5: max z 4.152 (byte 20 mask ac)
+delta 64:01 key 2 round 1 stage 5: max z 4.320 (byte 48 mask 13)
+delta 64:01 key 3 round 1 stage 5: max z 4.371 (byte 5 mask dc)
+delta 6:01 key 0 round 1 stage 5: max z 4.391 (byte 47 mask d4)
+delta 6:01 key 1 round 1 stage 5: max z 4.141 (byte 70 mask ff)
+delta 6:01 key 2 round 1 stage 5: max z 3.957 (byte 105 mask 96)
+delta 6:01 key 3 round 1 stage 5: max z 5.117 (byte 45 mask 9f)
+delta noise key 0 round 1 stage 5: max z 4.488 (byte 92 mask dc)
+delta noise key 1 round 1 stage 5: max z 4.633 (byte 47 mask be)
+delta noise key 2 round 1 stage 5: max z 4.457 (byte 48 mask 0c)
+delta noise key 3 round 1 stage 5: max z 4.453 (byte 126 mask 1e)
+SUMMARY delta 0:01 r 1 st 5 lgN 18 keys 4: mean 4.270 P75 4.305 P99 4.309 max 4.309
+SUMMARY delta 0:01,8:01 r 1 st 5 lgN 18 keys 4: mean 6.173 P75 6.195 P99 6.457 max 6.457
+SUMMARY delta 0:80 r 1 st 5 lgN 18 keys 4: mean 4.236 P75 4.238 P99 4.379 max 4.379
+SUMMARY delta 64:01 r 1 st 5 lgN 18 keys 4: mean 4.243 P75 4.320 P99 4.371 max 4.371
+SUMMARY delta 6:01 r 1 st 5 lgN 18 keys 4: mean 4.401 P75 4.391 P99 5.117 max 5.117
+SUMMARY delta noise r 1 st 5 lgN 18 keys 4: mean 4.508 P75 4.488 P99 4.633 max 4.633
+--- A r1 st5 ---
+delta 0:01 key 0 round 1 stage 9: max z 4.027 (byte 69 mask 1a)
+delta 0:01 key 1 round 1 stage 9: max z 4.117 (byte 47 mask 2a)
+delta 0:01 key 2 round 1 stage 9: max z 4.000 (byte 24 mask 04)
+delta 0:01 key 3 round 1 stage 9: max z 4.285 (byte 105 mask db)
+delta 0:01,8:01 key 0 round 1 stage 9: max z 4.012 (byte 41 mask 99)
+delta 0:01,8:01 key 1 round 1 stage 9: max z 4.359 (byte 65 mask d7)
+delta 0:01,8:01 key 2 round 1 stage 9: max z 4.156 (byte 30 mask 0d)
+delta 0:01,8:01 key 3 round 1 stage 9: max z 4.312 (byte 25 mask 85)
+delta 0:80 key 0 round 1 stage 9: max z 4.480 (byte 112 mask d8)
+delta 0:80 key 1 round 1 stage 9: max z 4.023 (byte 119 mask 54)
+delta 0:80 key 2 round 1 stage 9: max z 4.023 (byte 96 mask f4)
+delta 0:80 key 3 round 1 stage 9: max z 4.852 (byte 0 mask fe)
+delta 64:01 key 0 round 1 stage 9: max z 4.234 (byte 114 mask b5)
+delta 64:01 key 1 round 1 stage 9: max z 4.398 (byte 0 mask fe)
+delta 64:01 key 2 round 1 stage 9: max z 4.602 (byte 47 mask 4b)
+delta 64:01 key 3 round 1 stage 9: max z 4.629 (byte 42 mask 1b)
+delta 6:01 key 0 round 1 stage 9: max z 4.090 (byte 101 mask 2d)
+delta 6:01 key 1 round 1 stage 9: max z 3.996 (byte 116 mask 46)
+delta 6:01 key 2 round 1 stage 9: max z 4.230 (byte 75 mask 1a)
+delta 6:01 key 3 round 1 stage 9: max z 4.242 (byte 121 mask 93)
+delta noise key 0 round 1 stage 9: max z 3.988 (byte 16 mask 8b)
+delta noise key 1 round 1 stage 9: max z 4.273 (byte 74 mask 82)
+delta noise key 2 round 1 stage 9: max z 4.281 (byte 125 mask b5)
+delta noise key 3 round 1 stage 9: max z 4.195 (byte 48 mask d4)
+SUMMARY delta 0:01 r 1 st 9 lgN 18 keys 4: mean 4.107 P75 4.117 P99 4.285 max 4.285
+SUMMARY delta 0:01,8:01 r 1 st 9 lgN 18 keys 4: mean 4.210 P75 4.312 P99 4.359 max 4.359
+SUMMARY delta 0:80 r 1 st 9 lgN 18 keys 4: mean 4.345 P75 4.480 P99 4.852 max 4.852
+SUMMARY delta 64:01 r 1 st 9 lgN 18 keys 4: mean 4.466 P75 4.602 P99 4.629 max 4.629
+SUMMARY delta 6:01 r 1 st 9 lgN 18 keys 4: mean 4.140 P75 4.230 P99 4.242 max 4.242
+SUMMARY delta noise r 1 st 9 lgN 18 keys 4: mean 4.185 P75 4.273 P99 4.281 max 4.281
+--- A r1 st9 ---

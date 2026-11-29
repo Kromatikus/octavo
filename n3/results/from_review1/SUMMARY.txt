@@ -1,0 +1,119 @@
+# octavo_n4_review1 — outside-review fixes for N4
+
+Work folder: /workspace/octavo_n4_review1 (copy of frozen /workspace/octavo_n4_001,
+chmod u+w only here). Freeze left read-only. /workspace/octavo_n4_speed1 not
+touched. Local box only; no git push, no posting, no CloudAgent.
+Finished 2026-11-29, 11:26 AM ET (America/New_York). rustc 1.100.0.
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+## Tests (all passed, zero rustc warnings; RUSTFLAGS=-D warnings on the rust crate)
+
+- Rust crate default features: 127 lib tests (was 124; +2 SM-tweak tests +1 MDS
+  sweep) + 6 integration tests (n4_attack_regress) + 1 doctest.
+- Rust crate --features lab: 129 lib + 6 integration + 1 doctest.
+- n3file CLI crate: 15 tests (previous 8 + 7 new 0x22 tests).
+- Review probes (copied harnesses, data paths pointed at this folder; keys
+  regenerated from this tree's python/octavo_n4.py and matched the stored
+  keys_n4.bin on the first 4 keys, pub.bin, and vectors):
+  - lab --test n4_witness: 6 passed (superbox, integral, subspace, bow, 1-round,
+    DL weak-key)
+  - lab --test n4_tie: 1 passed
+  - tools/invariants.py 64 8: 0 of 3072 deg≤4, 0 of 384 deg≤5
+  - n4atk superbox_exact 4: 122,400 cases, max DP 2^-53.98, clustering ≤ 1.014
+  - n4atk dl, 64 keys, 2^18 pairs, r1 st5 and st9: summaries identical to
+    attacks_n4_mix1
+
+## 1. SM collision tweak — PASS, cipher outputs unchanged
+
+The key-schedule function sbox_distinct_delta already picks the smallest d in
+{0,1,2,3} such that (SM ⊕ d) differs from both S and S2. d=0 is the normal
+case: SM is already distinct, so the output bias is left alone. A working d
+always exists (the four candidates are distinct tables; at most two can collide
+with {S,S2}). d=0 is never chosen when SM already equals S or S2.
+
+A release-build guard was not added to the search itself (that would be a
+new branch on a constant-time path). debug_assert post-conditions were added
+(compiled out of --release). Exhaustive test: every output-bias relationship
+on a fixed permutation, 65,536 cases; 511 raw collisions, all fixed with d≠0;
+already-distinct cases all kept d=0. Statistical: 4,096 random tables + 64
+live keys × 16 rounds, all S/S2/SM pairwise distinct. Cipher KATs unchanged.
+
+## 2. Wire 0x22 into n3file — PASS, default SN4F/0x1C outputs unchanged
+
+N4 already had aead_pvseg (format 0x22, blob prefix SN4C/). n3file now:
+
+- seal --format 0x22 (aliases pvseg, seg) writes a raw SN4C/ 0x22 blob
+- --chunk-size must be 32/64/128/256 KiB on that path (default 65536 = 64 KiB)
+- open auto-detects SN4F v1 vs 0x22
+- N3-era SN3F/ and SN3C/ are refused with a clear format error, not an auth fail
+- 0x22 open is all-or-nothing (final tag first); n3file does not call
+  open_stream_provisional. 335 tampered/truncated/extended variants rejected,
+  0 plaintext bytes written on error.
+
+The default seal path is still SN4F v1 over 0x1C. Existing 8 container tests
+still pass. New module: cli/src/seg22.rs. Docs: cli/FORMAT.md.
+
+Limitation: the 0x22 path reads the whole message into memory (1 GiB cap).
+
+## 3. Square-minor MDS sweep — PASS, all checked minors nonsingular
+
+- 8×8 chord (= tie): all 12,869 square minors of order 1..8 have nonzero
+  determinant (exact MDS, branch 9). (The binomial identity C(16,8)=12,870
+  includes the trivial 0×0 minor.)
+- 16×16 cross: verified as the published Cauchy matrix C[i][j]=1/(x_i+y_j)
+  with x=0..15, y=16..31, all x,y distinct and disjoint, so every square
+  submatrix is itself a Cauchy matrix and is nonsingular (exact MDS, branch
+  17). Computational check: all 3,640,656 minors of order 1..4, the full
+  16×16 determinant, and 2,817 random higher-order minors (256 per order
+  5..15 plus the full matrix), all nonsingular.
+
+## 4. Nonlinear invariants and DL / worst-key linear — PASS, same findings
+
+Rerun of the attacks_n4_mix1 harnesses against this tree (cipher identical to
+the mix1/fix1 freeze; only n3file prefixes had changed in the freeze).
+
+- Keyed N4 S-boxes: 0 of 3,072 (64 keys × 48) have a degree-≤4 invariant
+  g(S(x))=g(x)+c; 0 of 384 of degree ≤5. Positive control (field inversion)
+  has dimension 35. Tie/chord staff quadratic forms: dim 0 of 224. Cross:
+  dim 0 of 448. Identity control: 224 of 224.
+- Witness tests 7/7 (6 in n4_witness + n4_tie). Mid-round-1 integral and
+  the 8-dim subspace both die by the end of round 1 / at the bow.
+- Worst-key DL, 64 keys, 2^18 pairs, 11:23:12–11:26:35 AM ET:
+  - r1 stage 5 (after the bow), delta byte 64 ^= 0x01: mean z 4.772, max
+    z 19.684 (key 23, byte 46, mask 0xff; key 51 also 18.559). Weak-key tail.
+  - r1 stage 9 (end of the round, after tie): the same delta, max z 5.637
+    (random-like). Other deltas stay around z ≈ 4–5 at both stages.
+  Summaries are identical to attacks_n4_mix1/results/dl/B_keys64_r1_st{5,9}.txt.
+  No distinguisher reaches a full round.
+
+## 5. Face super-box differential hull — PASS, same as prior 2^-53.98
+
+S2_r → tie → S_{r+1} on one face (8 bytes), exact DP over 122,400 (key, round,
+column, input-diff) cases, 4 keys: max exact DP 2^-53.98; clustering
+(exact / best trail) mean 1.0009, max 1.014. Empirical 2^18 pairs × 12
+cases (2 keys): every output difference distinct, max multiplicity 1.
+No measurable hull clustering; the prior bound stands.
+
+## 6. AEAD argument, KATs, N3→N4 wording — PASS
+
+- docs/AEAD_ARGUMENT.md: SIV structure, POLYVAL keying (16-byte key, 32-byte
+  tag over a 128-bit hash, RFC 8452 length block), key-domain separation,
+  segment and final-tag binding, empty AD/message, nonce-misuse equality
+  leak, provisional-streaming hazard, assumptions and limits.
+- vectors/aead_pvseg22_kats.txt: six explicit hex vectors (empty, tiny, 127,
+  128, 129 bytes) plus the official crate digest
+  066ecc3542ccbf85f280a0f4f0e52a81228fb11f652a320a8127b4c07aa9ae1a
+  (n4_seg22_kat; recomputed and matched).
+- README.md, cli/FORMAT.md, CLI --help / about text, crate descriptions, and
+  clearly stale "SN3C/" comments on the public prefix were updated to N4.
+  Historical KDF/domain labels (SEG3-KDF, SN3S3/*, SN3V/*, SN3C/PV-*) were
+  left unchanged so 0x1E/0x22 outputs stay the same.
+
+## Cipher / KAT impact
+
+- Block cipher, 0x1C AEAD, and 0x22 crate KATs: unchanged.
+- SN4F v1 files: unchanged.
+- New: optional n3file --format 0x22 blobs, new tests, new docs.
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

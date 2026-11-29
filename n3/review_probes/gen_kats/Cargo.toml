@@ -1,0 +1,12 @@
+[package]
+name = "gen-pvseg-kats"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+octavo-n3-draft3 = { path = "/workspace/octavo_n4_review1/rust" }
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3

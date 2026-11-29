@@ -1,0 +1,17 @@
+[package]
+name = "n4speed-freeze"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+octavo-n3-draft3 = { path = "/workspace/octavo_n4_001/rust" }
+
+[[bin]]
+name = "n4speed-freeze"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

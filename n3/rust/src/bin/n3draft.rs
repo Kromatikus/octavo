@@ -4,7 +4,7 @@
 //! lengths, bad op) is reported as `line N: ...` on stderr with exit code 2.
 //! No panics on any input.
 
-use octavo_n3_draft3::{Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
+use octavo_n4::{Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
 use std::io::{self, BufRead, Write};
 
 fn hex_val(c: u8) -> Option<u8> {

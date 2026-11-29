@@ -279,6 +279,8 @@ pub(crate) trait Ops {
     unsafe fn affine(x: Self::V, a: &Aff) -> Self::V;
     unsafe fn pre(x: Self::V) -> Self::Pre;
     unsafe fn mulc(p: &Self::Pre, c: u8, k: &FbKey) -> Self::V;
+    /// XOR of two `pre()` results. Valid because xtime (and nibble split) is linear.
+    unsafe fn pre_xor(a: &Self::Pre, b: &Self::Pre) -> Self::Pre;
 
     #[inline(always)]
     unsafe fn rotl8(x: Self::V, kk: u32, _k: &FbKey) -> Self::V {
@@ -360,6 +362,87 @@ unsafe fn matvec<O: Ops, const N: usize>(m: &[[u8; N]; N], x: &mut [O::V], k: &F
     }
 }
 
+/// Dyadic Karatsuba: M[i][j] = c[i^j], 27 muls for 8x8 (was 64) and 81 for 16x16 (was 256).
+/// `pre(x0+x1)` is `pre(x0)+pre(x1)` because xtime is linear.
+#[inline(always)]
+unsafe fn kara2<O: Ops>(c0: u8, c1: u8, p0: &O::Pre, p1: &O::Pre, k: &FbKey) -> (O::V, O::V) {
+    let a = O::mulc(p0, c0, k);
+    let b = O::mulc(p1, c1, k);
+    let s = O::pre_xor(p0, p1);
+    let p = O::mulc(&s, c0 ^ c1, k);
+    let y0 = O::xor(a, b);
+    (y0, O::xor(p, y0))
+}
+
+#[inline(always)]
+unsafe fn kara4<O: Ops>(c: &[u8; 4], p: &[O::Pre; 4], k: &FbKey) -> [O::V; 4] {
+    let (y00, y01) = kara2::<O>(c[0], c[1], &p[0], &p[1], k);
+    let (y20, y21) = kara2::<O>(c[2], c[3], &p[2], &p[3], k);
+    let s0 = O::pre_xor(&p[0], &p[2]);
+    let s1 = O::pre_xor(&p[1], &p[3]);
+    let (y10, y11) = kara2::<O>(c[0] ^ c[2], c[1] ^ c[3], &s0, &s1, k);
+    [O::xor(y00, y20), O::xor(y01, y21), O::xor(y10, O::xor(y00, y20)), O::xor(y11, O::xor(y01, y21))]
+}
+
+#[inline(always)]
+unsafe fn kara8<O: Ops>(c: &[u8; 8], p: &[O::Pre; 8], k: &FbKey) -> [O::V; 8] {
+    let c0: [u8; 4] = [c[0], c[1], c[2], c[3]];
+    let c1: [u8; 4] = [c[4], c[5], c[6], c[7]];
+    let p0: [O::Pre; 4] = [p[0], p[1], p[2], p[3]];
+    let p1: [O::Pre; 4] = [p[4], p[5], p[6], p[7]];
+    let y0 = kara4::<O>(&c0, &p0, k);
+    let y2 = kara4::<O>(&c1, &p1, k);
+    let s: [O::Pre; 4] = [
+        O::pre_xor(&p[0], &p[4]),
+        O::pre_xor(&p[1], &p[5]),
+        O::pre_xor(&p[2], &p[6]),
+        O::pre_xor(&p[3], &p[7]),
+    ];
+    let cx: [u8; 4] = [c[0] ^ c[4], c[1] ^ c[5], c[2] ^ c[6], c[3] ^ c[7]];
+    let y1 = kara4::<O>(&cx, &s, k);
+    [
+        O::xor(y0[0], y2[0]),
+        O::xor(y0[1], y2[1]),
+        O::xor(y0[2], y2[2]),
+        O::xor(y0[3], y2[3]),
+        O::xor(y1[0], O::xor(y0[0], y2[0])),
+        O::xor(y1[1], O::xor(y0[1], y2[1])),
+        O::xor(y1[2], O::xor(y0[2], y2[2])),
+        O::xor(y1[3], O::xor(y0[3], y2[3])),
+    ]
+}
+
+#[inline(always)]
+unsafe fn matvec8_dyadic<O: Ops>(m: &[[u8; 8]; 8], x: &mut [O::V], k: &FbKey) {
+    debug_assert!((0..8).all(|i| (0..8).all(|j| m[i][j] == m[0][i ^ j])));
+    let c: [u8; 8] = core::array::from_fn(|j| m[0][j]);
+    let p: [O::Pre; 8] = core::array::from_fn(|j| O::pre(x[j]));
+    let y = kara8::<O>(&c, &p, k);
+    for i in 0..8 {
+        x[i] = y[i];
+    }
+}
+
+#[inline(always)]
+unsafe fn matvec16_dyadic<O: Ops>(m: &[[u8; 16]; 16], x: &mut [O::V], k: &FbKey) {
+    debug_assert!((0..16).all(|i| (0..16).all(|j| m[i][j] == m[0][i ^ j])));
+    let c: [u8; 16] = core::array::from_fn(|j| m[0][j]);
+    let p: [O::Pre; 16] = core::array::from_fn(|j| O::pre(x[j]));
+    let c0: [u8; 8] = core::array::from_fn(|j| c[j]);
+    let c1: [u8; 8] = core::array::from_fn(|j| c[8 + j]);
+    let p0: [O::Pre; 8] = core::array::from_fn(|j| p[j]);
+    let p1: [O::Pre; 8] = core::array::from_fn(|j| p[8 + j]);
+    let y0 = kara8::<O>(&c0, &p0, k);
+    let y2 = kara8::<O>(&c1, &p1, k);
+    let s: [O::Pre; 8] = core::array::from_fn(|j| O::pre_xor(&p[j], &p[8 + j]));
+    let cx: [u8; 8] = core::array::from_fn(|j| c[j] ^ c[8 + j]);
+    let y1 = kara8::<O>(&cx, &s, k);
+    for i in 0..8 {
+        x[i] = O::xor(y0[i], y2[i]);
+        x[8 + i] = O::xor(y1[i], O::xor(y0[i], y2[i]));
+    }
+}
+
 #[inline(always)]
 unsafe fn sbox_all<O: Ops>(w: &mut [O::V; 16], sb: &SbData, k: &FbKey) {
     for f in 0..16 {
@@ -373,15 +456,26 @@ unsafe fn chord<O: Ops>(w: &mut [O::V; 16], k: &FbKey, inv: bool) {
     for base in [0usize, 8] {
         if !inv {
             tr8::<O>(w, base);
-            matvec::<O, 8>(m, &mut w[base..base + 8], k);
+            matvec8_dyadic::<O>(m, &mut w[base..base + 8], k);
             tr8::<O>(w, base);
-            matvec::<O, 8>(m, &mut w[base..base + 8], k);
+            matvec8_dyadic::<O>(m, &mut w[base..base + 8], k);
         } else {
-            matvec::<O, 8>(m, &mut w[base..base + 8], k);
+            matvec8_dyadic::<O>(m, &mut w[base..base + 8], k);
             tr8::<O>(w, base);
-            matvec::<O, 8>(m, &mut w[base..base + 8], k);
+            matvec8_dyadic::<O>(m, &mut w[base..base + 8], k);
             tr8::<O>(w, base);
         }
+    }
+}
+
+/// N4 tie: chord matrix along each staff (8 beats of one face), after S2.
+#[inline(always)]
+unsafe fn tie<O: Ops>(w: &mut [O::V; 16], k: &FbKey, inv: bool) {
+    let m = if inv { &k.chord_inv } else { &k.chord };
+    for base in [0usize, 8] {
+        tr8::<O>(w, base);
+        matvec8_dyadic::<O>(m, &mut w[base..base + 8], k);
+        tr8::<O>(w, base);
     }
 }
 
@@ -530,8 +624,9 @@ pub(crate) unsafe fn encrypt_rows<O: Ops>(w: &mut [O::V; 16], k: &FbKey) {
         sbox_all::<O>(w, &rk.sm, k);
         tr8::<O>(w, 0);
         tr8::<O>(w, 8);
-        matvec::<O, 16>(&k.cross, &mut w[..], k);
+        matvec16_dyadic::<O>(&k.cross, &mut w[..], k);
         sbox_all::<O>(w, &rk.s2, k);
+        tie::<O>(w, k, false);
     }
     add_key::<O>(w, &k.white);
 }
@@ -541,8 +636,9 @@ pub(crate) unsafe fn decrypt_rows<O: Ops>(w: &mut [O::V; 16], k: &FbKey) {
     add_key::<O>(w, &k.white);
     for r in (0..NR).rev() {
         let rk = &k.rounds[r];
+        tie::<O>(w, k, true);
         sbox_all::<O>(w, &rk.si2, k);
-        matvec::<O, 16>(&k.cross_inv, &mut w[..], k);
+        matvec16_dyadic::<O>(&k.cross_inv, &mut w[..], k);
         tr8::<O>(w, 0);
         tr8::<O>(w, 8);
         sbox_all::<O>(w, &rk.sim, k);
@@ -635,6 +731,10 @@ impl Ops for Swar64 {
             r ^= p[i] & 0u64.wrapping_sub(((c >> i) & 1) as u64);
         }
         r
+    }
+    #[inline(always)]
+    unsafe fn pre_xor(a: &[u64; 8], b: &[u64; 8]) -> [u64; 8] {
+        core::array::from_fn(|i| a[i] ^ b[i])
     }
 }
 
@@ -753,6 +853,10 @@ pub(crate) mod avx2 {
         unsafe fn mulc(p: &(__m256i, __m256i), c: u8, k: &FbKey) -> __m256i {
             nib_apply(p, &k.mulc_nib[c as usize])
         }
+        #[inline(always)]
+        unsafe fn pre_xor(a: &(__m256i, __m256i), b: &(__m256i, __m256i)) -> (__m256i, __m256i) {
+            (_mm256_xor_si256(a.0, b.0), _mm256_xor_si256(a.1, b.1))
+        }
     }
 
     /// AVX2 + GFNI (VEX-256).
@@ -771,6 +875,10 @@ pub(crate) mod avx2 {
         #[inline(always)]
         unsafe fn mulc(p: &__m256i, c: u8, k: &FbKey) -> __m256i {
             _mm256_gf2p8affine_epi64_epi8::<0>(*p, _mm256_set1_epi64x(k.mulc_q[c as usize] as i64))
+        }
+        #[inline(always)]
+        unsafe fn pre_xor(a: &__m256i, b: &__m256i) -> __m256i {
+            _mm256_xor_si256(*a, *b)
         }
         #[inline(always)]
         unsafe fn rotl8(x: __m256i, kk: u32, k: &FbKey) -> __m256i {

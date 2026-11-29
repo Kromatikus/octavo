@@ -1,15 +1,20 @@
-# SN3F v1 — n3file streaming container
+# SN4F v1 — octavo-n4 streaming container
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-SN3F is a chunked, online (STREAM-style) file format. The cipher is the N3 0x1C AEAD (PMAC-SIV
-over the 1024-bit N3 block cipher), used **unchanged** as a primitive. The 0x1C single-blob format
-and its vectors are untouched.
+The default `octavo-n4` path (`n3file` is a compatibility alias) is SN4F, a chunked, online (STREAM-style) file format for N4
+(constant-time S-box + tie Cauchy mix). The cipher on that path is the N4 0x1C AEAD (PMAC-SIV over
+the 1024-bit N4 block cipher), used **unchanged** as a primitive. The 0x1C single-blob format and
+its vectors are untouched. N3-era "SN3F/" files are refused with a clear error; they are not opened.
+
+`octavo-n4 seal --format 0x22` writes a raw N4 0x22 (POLYVAL-SIV-SEG2) blob instead of an SN4F file.
+`octavo-n4 open` auto-detects SN4F v1 or an `SN4C/` / 0x22 blob. N3-era `SN3C/` blobs are refused with
+a clear error. See the 0x22 section below and `docs/AEAD_ARGUMENT.md`.
 
 ## Layout
 
 ```
-header (26 bytes):  "SN3F/" (5) | version 0x01 (1) | chunk_size u32le (4) | file_nonce (16)
+header (26 bytes):  "SN4F/" (5) [N4; N3 files used "SN3F/" and are refused] | version 0x01 (1) | chunk_size u32le (4) | file_nonce (16)
 record 0:           tag (32) | ct (chunk_size bytes)
 record 1:           tag (32) | ct (chunk_size bytes)
 ...
@@ -19,7 +24,7 @@ record n-1 (final): tag (32) | ct (1..=chunk_size bytes; 0 bytes only for an emp
 * `chunk_size` is a multiple of 128 in 128..=1048576 (default 65536). Overhead: 26 + 32 per chunk.
 * `file_nonce` is 16 bytes drawn once from the OS CSPRNG (getrandom) per seal. A hidden test-only flag
   (`--test-file-nonce`) fixes it so tests can compare bytes.
-* Each record is the 0x1C blob `"SN3C/" | 0x1C | nonce_i | tag | ct` with the 22-byte prefix left
+* Each record is the 0x1C blob `"SN4C/" | 0x1C | nonce_i | tag | ct` with the 22-byte prefix left
   out. The reader rebuilds the prefix from `nonce_i`.
 * The reader decides which record is final by length: a short record, or a full record followed
   by EOF, is the final one. A file whose size is an exact multiple of `chunk_size` has no empty
@@ -62,3 +67,48 @@ time a later chunk fails.
 
 Memory is bounded at about 2 × threads × 4 × chunk_size, independent of file size. Output bytes do
 not depend on `-j`.
+
+
+## `--format 0x22` (N4-POLYVAL-SIV-SEG2)
+
+This is not a second container around 0x1C. It is the crate's segmented POLYVAL-SIV AEAD, written
+as one blob:
+
+```
+header (23):  "SN4C/" (5) | 0x22 (1) | size_code 0..3 (1) | nonce (16)
+segment i:    tag (32) | ct  (all but the last carry exactly `seg` plaintext bytes)
+trailer:      final_tag (32)
+```
+
+`size_code` 0..3 = 32 / 64 / 128 / 256 KiB. `octavo-n4 seal --format 0x22` takes `--chunk-size` as one
+of those four lengths (default 65536 = 64 KiB). Seal is a single pass over the input with
+one-segment lookahead (to set the last-segment flag); stdin is accepted. Open is two passes
+over a seekable blob: the final tag is verified first, then segments are decrypted in batches
+of at most two per worker thread. Memory is about `2 × threads × segment size`, plus 32 bytes
+per segment for the stored-tag list. There is no 1 GiB cap. A stream is refused only if that
+tag list would exceed 256 MiB (8,388,608 segments: 256 GiB at 32 KiB, 2 TiB at 256 KiB) or a
+length overflows. Non-seekable ciphertext (stdin) is spooled to a private temporary file, then
+opened the same way.
+
+Each segment is sealed with the 0x1E POLYVAL-SIV construction under a per-segment AD and nonce
+bound to the header, a hash of the user AD, the segment index, and a last-segment flag. The
+final tag is POLYVAL-SIV over the **stored segment tags** (not the ciphertext), bound to the
+header, the AD hash, the segment count and the total length. The opener checks the final tag
+**before decrypting or releasing any plaintext**. Truncation, extension, reordering, splicing,
+and any edit of the stored tag list therefore fail before any output is produced. `octavo-n4 open`
+writes plaintext into a private 0600 temporary file in the output directory and publishes it
+with an atomic link/rename only after the final tag **and** every segment verify. On failure
+the temp is wiped and removed, so no output file is left and 0 bytes are released. The same
+all-or-nothing rule applies to `-o -`: plaintext is completed in a temp and copied to stdout
+only on success.
+
+KDF and binding labels (`SEG3-KDF`, `SN3S3/AD`, `SN3S3/SEGNONCE`, `SN3S3/FINNONCE`) are unchanged
+from the N3-era 0x22 composition so existing 0x22 lab vectors stay comparable; the blob prefix
+and keying domain are N4 (`SN4C/` || 0x22), so an N3 `SN3C/` 0x22 blob is `BadPrefix` / refused.
+
+Nonce reuse under the same key is not misuse-resistant: equal segments can leak equality. Prefer
+a fresh random file nonce (the default). The provisional streaming API
+(`open_stream_provisional`) is **not** used by `octavo-n4` (`n3file`); that API can hand a caller unverified
+later-segment plaintext and is a documented misuse hazard (see `docs/AEAD_ARGUMENT.md`).
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

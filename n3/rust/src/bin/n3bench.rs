@@ -1,6 +1,6 @@
 //! Micro-bench for portable vs GFNI N3 block function. Lab only.
 
-use octavo_n3_draft3::{gfni_available, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
+use octavo_n4::{gfni_available, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 

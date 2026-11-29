@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""N3 earworm: WAV / MIDI / SID from a sealed 0x1C blob (display only).
+"""Earworm: WAV / MIDI / SID from a sealed N3 or N4 blob (display only).
 
-The melody is derived one-way from the blob with the same 16-note mapping as
-before:
+The melody is derived one-way from the sealed blob with the same 16-note
+mapping as before (the hash includes the whole blob; no seed or key is used):
 
   digest = SHA-256(b"Octavo N3 earworm v1" || blob)
   16 notes from digest[:16], C-major pentatonic, same length rule as N2
@@ -10,6 +10,9 @@ before:
 Bass and harmony are a second, also deterministic arrangement:
 
   voices = SHA-256(b"Octavo N3 earworm v1" || b"voices" || blob)
+
+The same domain strings are used for N3 and N4 so existing N3 tunes stay
+byte-identical. N3 and N4 inputs cannot collide: their prefixes differ.
 
 All three parts stay on the C major pentatonic. Bass plays slow roots
 (half or whole notes, one or two octaves down) of a compact I–vi–IV–V-ish
@@ -26,8 +29,17 @@ square lead, oom-pah bass, short stabs). It does not copy or approximate
 the Mr. Do's Castle tune or any public-domain melody that game quoted.
 Default `--style earworm` is unchanged.
 
-This does not use the N3 seed, does not call the N3 cipher, and
-cannot change a 0x1C blob or its test vectors.
+Accepted inputs (without --raw):
+
+  SN3C/ 0x1C   N3 PMAC-SIV AEAD, minimum 54 bytes
+  SN4C/ 0x1C   N4 PMAC-SIV AEAD, minimum 54 bytes
+  SN4C/ 0x1E   N4 POLYVAL-SIV AEAD, minimum 54 bytes
+  SN4C/ 0x22   N4 segmented POLYVAL-SIV, minimum 87 bytes
+  SN4F/ v1     n3file container, minimum 58 bytes
+
+This does not use the seed, does not call the cipher, and cannot change a
+sealed blob or its test vectors. 0x24 is the N4 key-schedule marker, not
+a blob format byte.
 
 Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 """
@@ -49,8 +61,25 @@ DOMAIN = b"Octavo N3 earworm v1"
 VOICES_TAG = b"voices"
 
 N3_MAGIC = b"SN3C/"
+N4_MAGIC = b"SN4C/"
+N4F_MAGIC = b"SN4F/"
+N3F_MAGIC = b"SN3F/"
 N3_FORMAT = 0x1C
+# N4 AEAD format bytes the crate emits on SN4C/ blobs. 0x24 is the cipher
+# schedule marker inside the key schedule, not a blob format byte.
+N4_FLAT_FORMATS = (0x1C, 0x1E)  # PMAC-SIV and POLYVAL-SIV; 54-byte overhead
+N4_SEG_FORMAT = 0x22  # segmented POLYVAL-SIV
 N3_OVERHEAD = 54  # SN3C/ (5) + 0x1C (1) + nonce (16) + tag (32)
+N4_FLAT_OVERHEAD = 54  # SN4C/ (5) + 0x1C or 0x1E (1) + nonce (16) + tag (32)
+# SN4C/ (5) + 0x22 (1) + size_code (1) + nonce (16) + one segment tag (32) + final tag (32)
+N4_SEG_MIN = 87
+N4_SEG_SIZE_CODES = 4  # size_code 0..3 = 32/64/128/256 KiB
+N4F_VERSION = 0x01
+N4F_HEADER_LEN = 26  # SN4F/ (5) + version (1) + chunk_size u32le (4) + file_nonce (16)
+N4F_TAG_LEN = 32
+N4F_MIN = N4F_HEADER_LEN + N4F_TAG_LEN  # 58; empty file is header + one empty-record tag
+N4F_MIN_CHUNK = 128
+N4F_MAX_CHUNK = 1 << 20
 
 NAMES = ["C4", "D4", "E4", "G4", "A4", "C5", "D5", "E5", "G5", "A5"]
 # MIDI note numbers of the 10 earworm pitches (C4 = 60). Same table as N2 earworm.rs.
@@ -126,20 +155,107 @@ class Arrangement(NamedTuple):
     mode_name: str = "C major pentatonic"
 
 
-def parse_n3_blob(blob: bytes) -> bytes:
-    """Require a well-formed SN3C/ 0x1C blob (at least 54 bytes). Returns the bytes."""
+def _check_sn4f_records(blob: bytes, chunk_size: int) -> None:
+    """Reject an SN4F body that cannot be a sequence of (tag + chunk) records."""
+    rest = len(blob) - N4F_HEADER_LEN
+    if rest < N4F_TAG_LEN:
+        raise ValueError(
+            f"SN4F file is too short ({len(blob)} bytes, need at least {N4F_MIN})"
+        )
+    rec = N4F_TAG_LEN + chunk_size
+    full, rem = divmod(rest, rec)
+    # Exact multiple: one or more full-size chunks (last chunk may be full).
+    if rem == 0 and full >= 1:
+        return
+    # Short or empty final record: rem is tag + 0..=chunk_size ciphertext.
+    # An empty file is header + 32-byte tag (full=0, rem=32).
+    if rem >= N4F_TAG_LEN and rem - N4F_TAG_LEN <= chunk_size:
+        return
+    raise ValueError(
+        f"SN4F file length {len(blob)} does not match chunk size {chunk_size} "
+        f"(each record is a 32-byte tag plus 0..{chunk_size} ciphertext bytes)"
+    )
+
+
+def parse_blob(blob: bytes) -> bytes:
+    """Require a well-formed N3 or N4 sealed blob/file. Returns the bytes."""
     if not isinstance(blob, (bytes, bytearray)):
         raise ValueError("blob must be bytes")
     blob = bytes(blob)
-    if len(blob) < N3_OVERHEAD:
+    if len(blob) < 5:
+        raise ValueError(f"blob is too short ({len(blob)} bytes)")
+
+    if blob.startswith(N3_MAGIC):
+        if len(blob) < N3_OVERHEAD:
+            raise ValueError(
+                f"N3 blob is too short ({len(blob)} bytes, need at least {N3_OVERHEAD})"
+            )
+        if blob[5] != N3_FORMAT:
+            raise ValueError(f"N3 format is 0x{blob[5]:02x}, expected 0x1C")
+        return blob
+
+    if blob.startswith(N4_MAGIC):
+        if len(blob) < 6:
+            raise ValueError(
+                f"N4 blob is too short ({len(blob)} bytes, need at least {N4_FLAT_OVERHEAD})"
+            )
+        fmt = blob[5]
+        if fmt in N4_FLAT_FORMATS:
+            if len(blob) < N4_FLAT_OVERHEAD:
+                raise ValueError(
+                    f"N4 0x{fmt:02x} blob is too short "
+                    f"({len(blob)} bytes, need at least {N4_FLAT_OVERHEAD})"
+                )
+            return blob
+        if fmt == N4_SEG_FORMAT:
+            if len(blob) < N4_SEG_MIN:
+                raise ValueError(
+                    f"N4 0x22 blob is too short ({len(blob)} bytes, need at least {N4_SEG_MIN})"
+                )
+            size_code = blob[6]
+            if size_code >= N4_SEG_SIZE_CODES:
+                raise ValueError(
+                    f"N4 0x22 size_code is {size_code}, expected 0..3"
+                )
+            return blob
         raise ValueError(
-            f"N3 blob is too short ({len(blob)} bytes, need at least {N3_OVERHEAD})"
+            f"N4 format is 0x{fmt:02x}, expected 0x1C, 0x1E, or 0x22"
         )
-    if not blob.startswith(N3_MAGIC):
-        raise ValueError("N3 blob does not start with SN3C/")
-    if blob[5] != N3_FORMAT:
-        raise ValueError(f"N3 format is 0x{blob[5]:02x}, expected 0x1C")
-    return blob
+
+    if blob.startswith(N4F_MAGIC):
+        if len(blob) < N4F_MIN:
+            raise ValueError(
+                f"SN4F file is too short ({len(blob)} bytes, need at least {N4F_MIN})"
+            )
+        if blob[5] != N4F_VERSION:
+            raise ValueError(
+                f"SN4F version is 0x{blob[5]:02x}, expected 0x01"
+            )
+        chunk_size = int.from_bytes(blob[6:10], "little")
+        if (
+            chunk_size < N4F_MIN_CHUNK
+            or chunk_size > N4F_MAX_CHUNK
+            or chunk_size % 128 != 0
+        ):
+            raise ValueError(
+                f"SN4F chunk size is {chunk_size}, expected a multiple of 128 "
+                f"in {N4F_MIN_CHUNK}..{N4F_MAX_CHUNK}"
+            )
+        _check_sn4f_records(blob, chunk_size)
+        return blob
+
+    if blob.startswith(N3F_MAGIC):
+        raise ValueError(
+            "this is an N3 (SN3F/) file; n3_music accepts N3 SN3C/ blobs "
+            "and N4 SN4C/ or SN4F/ files"
+        )
+
+    raise ValueError("blob does not start with SN3C/, SN4C/, or SN4F/")
+
+
+def parse_n3_blob(blob: bytes) -> bytes:
+    """Accept a well-formed N3 or N4 sealed blob/file. Name kept for compatibility."""
+    return parse_blob(blob)
 
 
 def tune_from_blob(blob: bytes, *, raw: bool = False) -> List[Note]:
@@ -2359,16 +2475,17 @@ def _write_out(path: str, data: bytes, force: bool) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     p = argparse.ArgumentParser(
         description=(
-            "Render a 3-voice WAV, MIDI and SID from an N3 0x1C blob. "
+            "Render a 3-voice WAV, MIDI and SID from an N3 or N4 sealed blob "
+            "(SN3C/ 0x1C, SN4C/ 0x1C/0x1E/0x22, or an SN4F v1 file). "
             "Use --style ultima for an original chiptune texture in the spirit "
             "of 1980s Ultima III/IV (not their tunes). "
-            "Display only: this does not change the N3 cipher or format. " + HONEST
+            "Display only: this does not change the cipher or format. " + HONEST
         )
     )
     p.add_argument(
         "--blob",
         default="-",
-        help="N3 0x1C blob file (default: stdin)",
+        help="N3 SN3C/ or N4 SN4C/ blob, or an SN4F file (default: stdin)",
     )
     p.add_argument("--wav", help="write a 22050 Hz WAV")
     p.add_argument("--midi", help="write a standard MIDI file")
@@ -2387,7 +2504,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument(
         "--raw",
         action="store_true",
-        help="treat the input as raw bytes (skip the SN3C/ 0x1C check)",
+        help="treat the input as raw bytes (skip the SN3C/ / SN4C/ / SN4F/ check)",
     )
     p.add_argument("--force", action="store_true", help="replace existing output files")
     args = p.parse_args(argv)

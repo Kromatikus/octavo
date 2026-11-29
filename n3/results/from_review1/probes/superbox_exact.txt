@@ -1,0 +1,5 @@
+# exact fixed-key DP of super box S2_r -> tie -> S_(r+1) (chord-staff output is a bijection of S-output diff, so it is dropped)
+# for each (key, r, j, a): best single trail b*, d* = argmax per box; exact DP(a->d*) = sum_b DP2(a,b) prod_i DP_S(M_ij b -> d*_i)
+cases 122400: max exact DP 2^-53.98; clustering factor exact/best-trail: mean 1.0009, max 1.014
+hist of -log2 DP binned from 42 (bin0 <=43): [0, 0, 0, 0, 0, 0, 0, 122400]
+EXIT:0

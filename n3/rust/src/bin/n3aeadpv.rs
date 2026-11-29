@@ -2,7 +2,7 @@
 //! Homemade composition; 0x1E is the post-attack revision of the unreleased 0x1D cut; for real secrets use AES-GCM-SIV, age, or libsodium.
 //! usage: n3aeadpv seal <seed_hex(256)> <nonce_hex(32)> <ad_hex|-> < plaintext > blob
 //!        n3aeadpv open <seed_hex(256)> <ad_hex|-> < blob > plaintext
-use octavo_n3_draft3::aead_pv::AeadPv;
+use octavo_n4::aead_pv::AeadPv;
 use std::io::{Read, Write};
 
 fn hex(s: &str) -> Result<Vec<u8>, String> {

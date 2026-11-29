@@ -1,6 +1,6 @@
 //! Key-setup timing: Cipher::with_backend, all backends.
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
-use octavo_n3_draft3::{Backend, Cipher, NONCE_LEN, SEED_LEN};
+use octavo_n4::{Backend, Cipher, NONCE_LEN, SEED_LEN};
 use std::time::Instant;
 
 fn main() {
@@ -11,7 +11,7 @@ fn main() {
         Backend::Avx2Gfni,
         Backend::Avx2,
         Backend::Portable,
-        Backend::Table,
+        Backend::Reference,
     ];
     println!("# n3setupprof totals (Cipher::with_backend, min of 3 x 80, µs)");
     for b in backends {

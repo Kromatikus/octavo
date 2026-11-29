@@ -16,7 +16,13 @@ what the self-checks do and do not guarantee.
 There is no CI on this repository yet. Please run the tests locally before
 opening a pull request.
 
-Python 3.10+ (numpy is needed only for the test suite):
+N4 (primary), from `n3/` with rustc 1.100 and `RUSTFLAGS=-D warnings`:
+
+```bash
+n3/tools/verify.sh
+```
+
+N2 Python 3.10+ (numpy is needed only for the test suite):
 
 ```bash
 pip install numpy
@@ -26,7 +32,13 @@ python3 -B test_sneak_n2.py            # about 10–13 minutes
 python3 -B independent_check/run_check.py
 ```
 
-Rust 1.89 or newer ([rustup](https://rustup.rs)), from `rust/`:
+Playground:
+
+```bash
+python3 -B playground/test_app.py
+```
+
+Legacy N2 Rust 1.89 or newer ([rustup](https://rustup.rs)), from `rust/`:
 
 ```bash
 cargo test --release --workspace --all-features

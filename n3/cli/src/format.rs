@@ -1,13 +1,17 @@
-//! SN3F v1: a chunked, online (STREAM-style) file container over the N3 0x1C AEAD. See FORMAT.md.
+//! SN4F v1: a chunked, online (STREAM-style) file container over the N4 0x1C AEAD. See FORMAT.md.
 //!
 //! The AEAD itself (and its 0x1C single-blob format) is used unchanged as a primitive; this file
 //! only decides how a stream is cut into chunks and what nonce/AD each chunk is sealed under.
 
-use octavo_n3_draft3::aead::{Aead, AEAD_FORMAT, AEAD_NONCE_LEN, HEADER_LEN as BLOB_HEADER_LEN, TAG_LEN};
+use octavo_n4::aead::{Aead, AEAD_FORMAT, AEAD_NONCE_LEN, HEADER_LEN as BLOB_HEADER_LEN, TAG_LEN};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 
-pub const MAGIC: &[u8; 5] = b"SN3F/";
+/// N4: "SN4F/" (was "SN3F/"). Files written over the N3 cipher are refused
+/// as "bad magic" instead of failing authentication chunk by chunk.
+pub const MAGIC: &[u8; 5] = b"SN4F/";
+/// Magic of files written by the N3 n3file. Not supported by this build.
+pub const N3_MAGIC: &[u8; 5] = b"SN3F/";
 pub const VERSION: u8 = 0x01;
 /// magic(5) || version(1) || chunk_size u32le(4) || file_nonce(16)
 pub const FILE_HEADER_LEN: usize = 26;
@@ -21,7 +25,7 @@ pub const BATCH_PER_THREAD: usize = 4;
 #[derive(Debug)]
 pub enum FileError {
     Io(io::Error),
-    /// Not an SN3F v1 file, or a damaged header/length.
+    /// Not an SN4F v1 file, or a damaged header/length.
     Format(String),
     /// Chunk `n` (0-based) did not verify: wrong key/AD, tampering, reordering, truncation, appending.
     Auth(u64),
@@ -30,7 +34,7 @@ impl std::fmt::Display for FileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FileError::Io(e) => write!(f, "I/O error: {e}"),
-            FileError::Format(s) => write!(f, "not a valid SN3F v1 file: {s}"),
+            FileError::Format(s) => write!(f, "not a valid SN4F v1 file: {s}"),
             FileError::Auth(i) => write!(
                 f,
                 "authentication failed at chunk {i} (wrong key or AD, or the file was modified, reordered, truncated or extended)"
@@ -63,7 +67,10 @@ pub fn header_bytes(chunk_size: usize, file_nonce: &[u8; FILE_NONCE_LEN]) -> [u8
 /// Parse and validate a header; returns the chunk size.
 pub fn parse_header(h: &[u8; FILE_HEADER_LEN]) -> Result<usize, FileError> {
     if &h[..5] != MAGIC {
-        return Err(FileError::Format("bad magic (expected \"SN3F/\")".into()));
+        if &h[..5] == N3_MAGIC {
+            return Err(FileError::Format("this is an N3 (SN3F/) file; this octavo-n4 build is N4 (SN4F/) and cannot open it".into()));
+        }
+        return Err(FileError::Format("bad magic (expected \"SN4F/\")".into()));
     }
     if h[5] != VERSION {
         return Err(FileError::Format(format!("unsupported version 0x{:02x}", h[5])));
@@ -175,7 +182,7 @@ pub struct Summary {
     pub bytes: u64,
 }
 
-/// Seal `r` into an SN3F v1 stream on `w`. `aead` should be single-threaded (`with_threads(1)`);
+/// Seal `r` into an SN4F v1 stream on `w`. `aead` should be single-threaded (`with_threads(1)`);
 /// parallelism is across chunks. Output bytes do not depend on `threads`.
 pub fn seal_stream<R: Read, W: Write + ?Sized>(
     aead: &Aead,
@@ -203,7 +210,7 @@ pub fn seal_stream<R: Read, W: Write + ?Sized>(
             blob
         });
         for (it, blob) in items.iter().zip(&sealed) {
-            // record = tag || ct (the blob's "SN3C/"||0x1C||nonce prefix is implied)
+            // record = tag || ct (the blob's SPONGE_PREFIX||0x1C||nonce prefix is implied)
             w.write_all(&blob[BLOB_HEADER_LEN + AEAD_NONCE_LEN..])?;
             sum.chunks += 1;
             sum.bytes += it.data.len() as u64;
@@ -212,7 +219,7 @@ pub fn seal_stream<R: Read, W: Write + ?Sized>(
     Ok(sum)
 }
 
-/// Open an SN3F v1 stream. Plaintext is written to `w` batch by batch, each chunk only after it
+/// Open an SN4F v1 stream. Plaintext is written to `w` batch by batch, each chunk only after it
 /// verified; on any error the caller must discard what was written (the CLI uses a private
 /// temporary file that is published only when this returns Ok).
 pub fn open_stream<R: Read, W: Write + ?Sized>(aead: &Aead, mut r: R, w: &mut W, user_ad: &[u8], threads: usize) -> Result<Summary, FileError> {
@@ -236,7 +243,7 @@ pub fn open_stream<R: Read, W: Write + ?Sized>(aead: &Aead, mut r: R, w: &mut W,
                 return Err(FileError::Format(format!("chunk {} is shorter than its 32-byte tag (truncated)", it.idx)));
             }
             let mut blob = Vec::with_capacity(BLOB_HEADER_LEN + AEAD_NONCE_LEN + it.data.len());
-            blob.extend_from_slice(b"SN3C/");
+            blob.extend_from_slice(octavo_n4::SPONGE_PREFIX);
             blob.push(AEAD_FORMAT);
             blob.extend_from_slice(&ctx.nonce(it.idx, it.fin));
             blob.extend_from_slice(&it.data);
@@ -250,4 +257,29 @@ pub fn open_stream<R: Read, W: Write + ?Sized>(aead: &Aead, mut r: R, w: &mut W,
         }
     }
     Ok(sum)
+}
+
+
+/// `Read` wrapper that replays bytes already pulled off a stream (used when
+/// `open` peeks the magic to choose SN4F vs 0x22).
+pub struct PrefixReader<R: Read> {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: R,
+}
+impl<R: Read> PrefixReader<R> {
+    pub fn new(prefix: Vec<u8>, inner: R) -> Self {
+        PrefixReader { prefix, pos: 0, inner }
+    }
+}
+impl<R: Read> Read for PrefixReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos < self.prefix.len() {
+            let n = (self.prefix.len() - self.pos).min(buf.len());
+            buf[..n].copy_from_slice(&self.prefix[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.inner.read(buf)
+    }
 }

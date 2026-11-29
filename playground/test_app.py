@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Automated checks for the Octavo playground (Piece 1).
 
-Starts server.py on an ephemeral localhost port, exercises N2 / N3 / vetted
+Starts server.py on an ephemeral localhost port, exercises N4 / N2 / vetted
 paths (text, files, and published vectors), and shuts the server down cleanly.
 
 Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
@@ -133,19 +133,23 @@ def main() -> int:
             st, info = http("GET", f"{base}/api/info")
             expect(st == 200 and info.get("ok") is True, f"info failed: {st} {info}")
             expect(HONEST in info.get("warning", ""), "honest warning missing from /api/info")
-            expect(info["n3"]["format"] == "0x1C", "N3 format should be 0x1C")
-            expect("available" in info["n3"]["backends"], "N3 backends missing")
+            expect("n3" not in info, "N3 engine should not be listed in /api/info")
+            expect(info.get("n3_legacy"), "n3_legacy note missing from /api/info")
+            expect(info.get("default_engine") == "n4" or "n4" in info, "N4 info missing from /api/info")
+            expect(info["n4"]["formats"], "N4 formats missing")
             # Static page should also carry the banner text.
             req = urllib.request.Request(f"{base}/", headers={"Accept": "text/html"})
             with urllib.request.urlopen(req, timeout=5) as res:
                 html = res.read().decode("utf-8")
             expect("for real secrets use AES-GCM-SIV, age, or libsodium" in html, "banner missing from index.html")
-            expect('id="tab-n2"' in html and 'id="tab-n3"' in html and 'id="tab-vetted"' in html, "engine tabs missing")
+            expect('id="tab-n4"' in html and 'id="tab-n2"' in html and 'id="tab-vetted"' in html, "engine tabs missing")
+            expect('id="tab-n3"' not in html, "N3 tab should have been removed")
+            expect('id="tab-n4"' in html and 'aria-selected="true"' in html, "N4 should be the default selected tab")
 
         def keygen():
             st, data = http("POST", f"{base}/api/keygen", {})
             expect(st == 200 and data.get("ok"), f"keygen failed: {st} {data}")
-            for field, n in (("n2_app", 32), ("n2_seed", 128), ("n3_seed", 128)):
+            for field, n in (("n4_seed", 128), ("n2_app", 32), ("n2_seed", 128)):
                 raw = bytes.fromhex(data[field])
                 expect(len(raw) == n, f"{field} is {len(raw)} bytes, expected {n}")
                 expect(set(raw) != {0}, f"{field} was all-zero")
@@ -178,7 +182,6 @@ def main() -> int:
             n2_roundtrip.blob = sealed["blob_hex"]
             n2_roundtrip.key = keys["n2_app"]
             n2_roundtrip.seed = keys["n2_seed"]
-            n2_roundtrip.n3_seed = keys["n3_seed"]
 
         def n2_ad_mismatch():
             st, data = http("POST", f"{base}/api/open", {
@@ -216,99 +219,47 @@ def main() -> int:
             expect(st >= 400 and data.get("ok") is False, f"flipped blob should fail: {st} {data}")
             n2_bitflip.flipped = flipped["blob_hex"]
 
-        def n3_roundtrip():
-            keys = keygen.cache
-            st, sealed = http("POST", f"{base}/api/seal", {
-                "engine": "n3",
-                "seed": keys["n3_seed"],
-                "plaintext": "N3 playground hello",
-                "ad": "from:ohlo",
-            })
-            expect(st == 200 and sealed.get("ok"), f"n3 seal failed: {st} {sealed}")
-            blob = bytes.fromhex(sealed["blob_hex"])
-            expect(blob.startswith(b"SN3C/"), f"N3 magic missing: {blob[:8]!r}")
-            expect(blob[5] == 0x1C, f"format byte is 0x{blob[5]:02x}, expected 0x1C")
-            expect(sealed["header"]["overhead"] == 54, "N3 overhead should be 54")
-            expect(sealed["header"]["magic"] == "SN3C/", "N3 magic label")
-            expect(len(blob) == 54 + len("N3 playground hello"), "N3 length should be msg + 54")
-            st, opened = http("POST", f"{base}/api/open", {
-                "engine": "n3",
-                "seed": keys["n3_seed"],
-                "blob_hex": sealed["blob_hex"],
-                "ad": "from:ohlo",
-            })
-            expect(st == 200 and opened.get("ok"), f"n3 open failed: {st} {opened}")
-            expect(opened.get("plaintext") == "N3 playground hello", f"plaintext mismatch: {opened}")
-            n3_roundtrip.blob = sealed["blob_hex"]
-            n3_roundtrip.seed = keys["n3_seed"]
+        def leftover_n3_hex():
+            # Synthetic leftover N3 0x1C envelope (SN3C/ || 0x1C || nonce || tag || ct).
+            return (b"SN3C/" + bytes([0x1C]) + b"\x11" * 16 + b"\x22" * 32 + b"leftover-n3").hex()
 
-        def n3_ad_mismatch():
-            st, data = http("POST", f"{base}/api/open", {
-                "engine": "n3",
-                "seed": n3_roundtrip.seed,
-                "blob_hex": n3_roundtrip.blob,
-                "ad": "from:eve",
-            })
-            expect(st >= 400 and data.get("ok") is False, f"N3 AD mismatch should fail: {st} {data}")
-
-        def n3_bitflip():
-            st, flipped = http("POST", f"{base}/api/flip", {
-                "blob_hex": n3_roundtrip.blob,
-                "target": "tag",
-            })
-            expect(st == 200 and flipped.get("ok"), f"n3 flip failed: {st} {flipped}")
-            a = bytes.fromhex(n3_roundtrip.blob)
-            b = bytes.fromhex(flipped["blob_hex"])
-            diffs = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
-            expect(len(diffs) == 1 and (a[diffs[0]] ^ b[diffs[0]]).bit_count() == 1, "n3 flip was not a single bit")
-            st, data = http("POST", f"{base}/api/open", {
-                "engine": "n3",
-                "seed": n3_roundtrip.seed,
-                "blob_hex": flipped["blob_hex"],
-                "ad": "from:ohlo",
-            })
-            expect(st >= 400 and data.get("ok") is False, f"flipped N3 blob should fail: {st} {data}")
-
-        def n3_section_flips():
-            for section in ("header", "nonce", "ciphertext"):
-                st, flipped = http("POST", f"{base}/api/flip", {
-                    "blob_hex": n3_roundtrip.blob,
-                    "target": section,
-                })
-                expect(st == 200 and flipped.get("ok"), f"flip {section} failed: {st} {flipped}")
-                st, data = http("POST", f"{base}/api/open", {
-                    "engine": "n3",
-                    "seed": n3_roundtrip.seed,
-                    "blob_hex": flipped["blob_hex"],
-                    "ad": "from:ohlo",
-                })
-                expect(st >= 400 and data.get("ok") is False, f"N3 flip in {section} should fail to open: {data}")
+        def leftover_n3_b64():
+            import base64
+            return base64.b64encode(bytes.fromhex(leftover_n3_hex())).decode("ascii")
 
         def cross_open():
-            # N3 blob opened with N2
+            # Leftover N3 blob opened with N2
             st, data = http("POST", f"{base}/api/open", {
                 "engine": "n2",
                 "key": n2_roundtrip.key,
-                "blob_hex": n3_roundtrip.blob,
+                "blob_hex": leftover_n3_hex(),
                 "ad": "from:ohlo",
             })
             expect(st >= 400 and data.get("ok") is False, f"N2 should reject an N3 blob: {st} {data}")
-            # N2 blob opened with N3
+            # N2 blob opened with N4
             st, data = http("POST", f"{base}/api/open", {
-                "engine": "n3",
-                "seed": n3_roundtrip.seed,
+                "engine": "n4",
+                "seed": keygen.cache["n4_seed"],
                 "blob_hex": n2_roundtrip.blob,
                 "ad": "from:ohlo",
             })
-            expect(st >= 400 and data.get("ok") is False, f"N3 should reject an N2 blob: {st} {data}")
+            expect(st >= 400 and data.get("ok") is False, f"N4 should reject an N2 blob: {st} {data}")
+            # engine=n3 is refused
+            st, data = http("POST", f"{base}/api/seal", {
+                "engine": "n3",
+                "seed": "11" * 128,
+                "plaintext": "nope",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"engine n3 should be refused: {st} {data}")
+            expect("n3" in data.get("error", "").lower(), f"clear N3-removed error expected: {data}")
 
         def bad_keys():
             cases = [
                 ("n2", {"engine": "n2", "key": "00" * 32, "plaintext": "x"}, "all-zero"),
                 ("n2-len", {"engine": "n2", "key": "ab" * 8, "plaintext": "x"}, "wrong length"),
                 ("n2-empty", {"engine": "n2", "key": "", "plaintext": "x"}, "empty"),
-                ("n3", {"engine": "n3", "seed": "00" * 128, "plaintext": "x"}, "all-zero"),
-                ("n3-len", {"engine": "n3", "seed": "ab" * 16, "plaintext": "x"}, "wrong length"),
+                ("n4", {"engine": "n4", "seed": "00" * 128, "plaintext": "x"}, "all-zero"),
+                ("n4-len", {"engine": "n4", "seed": "ab" * 16, "plaintext": "x"}, "wrong length"),
             ]
             st, info = http("GET", f"{base}/api/info")
             if info.get("vetted", {}).get("live"):
@@ -336,128 +287,13 @@ def main() -> int:
             wav = base64.b64decode(data["wav_b64"])
             expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"not a RIFF/WAV: {wav[:16]!r}")
             expect(len(wav) > 44, "WAV is too short")
-            # N3 Hear without a blob should ask for one, not 500.
+            # engine=n3 is no longer offered
             st, data = http("POST", f"{base}/api/hear", {
                 "engine": "n3",
-                "seed": n3_roundtrip.seed,
+                "seed": "11" * 128,
             })
-            expect(st >= 400 and data.get("ok") is False, f"N3 hear without a blob should fail: {st} {data}")
-            err = (data.get("error") or "").lower()
-            expect("blob" in err or "0x1c" in err, f"unexpected N3 missing-blob message: {data}")
-
-        def n3_hear_headers():
-            import base64
-            st, data = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-            }, timeout=60)
-            expect(st == 200 and data.get("ok"), f"N3 hear failed: {st} {data}")
-            wav = base64.b64decode(data["wav_b64"])
-            mid = base64.b64decode(data["midi_b64"])
-            sid = base64.b64decode(data["sid_b64"])
-            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"N3 WAV header: {wav[:16]!r}")
-            expect(len(wav) > 44, "N3 WAV is too short")
-            expect(mid[:4] == b"MThd", f"N3 MIDI header: {mid[:16]!r}")
-            expect(sid[:4] == b"PSID", f"N3 SID header: {sid[:16]!r}")
-            expect(int.from_bytes(sid[4:6], "big") == 2, "N3 SID version should be 2")
-            n3_hear_headers.wav = wav
-            n3_hear_headers.mid = mid
-            n3_hear_headers.sid = sid
-
-        def n3_hear_deterministic():
-            import base64
-            st, data = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-            }, timeout=60)
-            expect(st == 200 and data.get("ok"), f"N3 hear retry failed: {st} {data}")
-            wav = base64.b64decode(data["wav_b64"])
-            mid = base64.b64decode(data["midi_b64"])
-            sid = base64.b64decode(data["sid_b64"])
-            expect(wav == n3_hear_headers.wav, "N3 WAV is not deterministic")
-            expect(mid == n3_hear_headers.mid, "N3 MIDI is not deterministic")
-            expect(sid == n3_hear_headers.sid, "N3 SID is not deterministic")
-            flipped = bytearray(bytes.fromhex(n3_roundtrip.blob))
-            flipped[-1] ^= 0x01
-            st, other = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": flipped.hex(),
-            }, timeout=60)
-            expect(st == 200 and other.get("ok"), f"N3 hear (other blob) failed: {st} {other}")
-            wav2 = base64.b64decode(other["wav_b64"])
-            mid2 = base64.b64decode(other["midi_b64"])
-            sid2 = base64.b64decode(other["sid_b64"])
-            expect(wav2 != wav, "different N3 blobs produced the same WAV")
-            expect(mid2 != mid, "different N3 blobs produced the same MIDI")
-            expect(sid2 != sid, "different N3 blobs produced the same SID")
-
-        def n3_hear_ultima_style():
-            import base64
-            st, data = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "ultima",
-            }, timeout=60)
-            expect(st == 200 and data.get("ok"), f"N3 ultima hear failed: {st} {data}")
-            expect(data.get("style") == "ultima", f"expected style ultima, got {data.get('style')}")
-            wav = base64.b64decode(data["wav_b64"])
-            mid = base64.b64decode(data["midi_b64"])
-            sid = base64.b64decode(data["sid_b64"])
-            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", "ultima WAV header")
-            expect(mid[:4] == b"MThd", "ultima MIDI header")
-            expect(sid[:4] == b"PSID", "ultima SID header")
-            expect(wav != n3_hear_headers.wav, "ultima WAV matched the default earworm")
-            st, again = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "ultima",
-            }, timeout=60)
-            expect(st == 200 and again.get("ok"), "N3 ultima hear retry failed")
-            expect(base64.b64decode(again["wav_b64"]) == wav, "ultima WAV is not deterministic")
-            st, ear = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "earworm",
-            }, timeout=60)
-            expect(st == 200 and ear.get("ok"), "explicit earworm style failed")
-            expect(base64.b64decode(ear["wav_b64"]) == n3_hear_headers.wav, "style=earworm should match the default")
-            st, bad = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "jazz",
-            })
-            expect(st >= 400 and bad.get("ok") is False, f"bad style should be rejected: {st} {bad}")
-
-        def n3_hear_castle_style():
-            import base64
-            st, data = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "castle",
-            }, timeout=60)
-            expect(st == 200 and data.get("ok"), f"N3 castle hear failed: {st} {data}")
-            expect(data.get("style") == "castle", f"expected style castle, got {data.get('style')}")
-            wav = base64.b64decode(data["wav_b64"])
-            mid = base64.b64decode(data["midi_b64"])
-            sid = base64.b64decode(data["sid_b64"])
-            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", "castle WAV header")
-            expect(mid[:4] == b"MThd", "castle MIDI header")
-            expect(sid[:4] == b"PSID", "castle SID header")
-            expect(wav != n3_hear_headers.wav, "castle WAV matched the default earworm")
-            st, again = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "castle",
-            }, timeout=60)
-            expect(st == 200 and again.get("ok"), "N3 castle hear retry failed")
-            expect(base64.b64decode(again["wav_b64"]) == wav, "castle WAV is not deterministic")
-            st, ult = http("POST", f"{base}/api/hear", {
-                "engine": "n3",
-                "blob_hex": n3_roundtrip.blob,
-                "style": "ultima",
-            }, timeout=60)
-            expect(st == 200 and ult.get("ok"), "N3 ultima hear during castle test failed")
-            expect(base64.b64decode(ult["wav_b64"]) != wav, "castle WAV matched ultima")
+            expect(st >= 400 and data.get("ok") is False, f"N3 hear should be refused: {st} {data}")
+            expect("n3" in data.get("error", "").lower(), f"unexpected N3 hear message: {data}")
 
         def n2_v9_seed():
             # Longer message + seed should go through the v9 CLI.
@@ -563,40 +399,6 @@ def main() -> int:
             file_n2_roundtrip.blob = sealed["blob_b64"]
             file_n2_roundtrip.seed = keys["n2_seed"]
 
-        def file_n3_roundtrip():
-            keys = keygen.cache
-            st, sealed = http("POST", f"{base}/api/file/seal", {
-                "engine": "n3",
-                "seed": keys["n3_seed"],
-                "filename": "sample.bin",
-                "data_b64": _b64(BINARY_MSG),
-                "ad": "file:n3",
-            })
-            expect(st == 200 and sealed.get("ok"), f"n3 file seal failed: {st} {sealed}")
-            blob = _unb64(sealed["blob_b64"])
-            expect(blob.startswith(b"SN3C/") and blob[5] == 0x1C, f"bad n3 file header: {blob[:8]!r}")
-            expect(sealed["overhead"] == 54, f"n3 file overhead {sealed.get('overhead')}")
-            expect(sealed["download_name"].endswith(".n3"), sealed.get("download_name"))
-            st, opened = http("POST", f"{base}/api/file/open", {
-                "engine": "n3",
-                "seed": keys["n3_seed"],
-                "filename": sealed["download_name"],
-                "data_b64": sealed["blob_b64"],
-                "ad": "file:n3",
-            })
-            expect(st == 200 and opened.get("ok"), f"n3 file open failed: {st} {opened}")
-            expect(_unb64(opened["plaintext_b64"]) == BINARY_MSG, "n3 file plaintext mismatch")
-            # AD mismatch
-            st, bad = http("POST", f"{base}/api/file/open", {
-                "engine": "n3",
-                "seed": keys["n3_seed"],
-                "data_b64": sealed["blob_b64"],
-                "ad": "file:eve",
-            })
-            expect(st >= 400 and bad.get("ok") is False, f"n3 file AD mismatch should fail: {bad}")
-            file_n3_roundtrip.blob = sealed["blob_b64"]
-            file_n3_roundtrip.seed = keys["n3_seed"]
-
         def file_vetted_roundtrip():
             st, info = http("GET", f"{base}/api/info")
             if not info.get("vetted", {}).get("live"):
@@ -637,7 +439,6 @@ def main() -> int:
         def file_bitflip_all():
             cases = [
                 ("n2", {"engine": "n2", "seed": file_n2_roundtrip.seed, "data_b64": file_n2_roundtrip.blob, "ad": "file:n2"}),
-                ("n3", {"engine": "n3", "seed": file_n3_roundtrip.seed, "data_b64": file_n3_roundtrip.blob, "ad": "file:n3"}),
             ]
             if file_vetted_roundtrip.blob:
                 cases.append(("vetted", {"engine": "vetted", "key": file_vetted_roundtrip.key, "data_b64": file_vetted_roundtrip.blob, "ad": "file:siv"}))
@@ -660,16 +461,16 @@ def main() -> int:
 
         def file_cross_open():
             st, data = http("POST", f"{base}/api/file/open", {
-                "engine": "n3",
-                "seed": file_n3_roundtrip.seed,
+                "engine": "n4",
+                "seed": keygen.cache["n4_seed"],
                 "data_b64": file_n2_roundtrip.blob,
                 "ad": "file:n2",
             })
-            expect(st >= 400 and data.get("ok") is False, f"N3 should reject an N2 file: {st} {data}")
+            expect(st >= 400 and data.get("ok") is False, f"N4 should reject an N2 file: {st} {data}")
             st, data = http("POST", f"{base}/api/file/open", {
                 "engine": "n2",
                 "seed": file_n2_roundtrip.seed,
-                "data_b64": file_n3_roundtrip.blob,
+                "data_b64": leftover_n3_b64(),
                 "ad": "file:n3",
             })
             expect(st >= 400 and data.get("ok") is False, f"N2 should reject an N3 file: {st} {data}")
@@ -679,8 +480,8 @@ def main() -> int:
             cases = [
                 ("n2-zero", {"engine": "n2", "seed": "00"*128, "data_b64": tiny, "filename": "x.bin"}),
                 ("n2-len", {"engine": "n2", "seed": "ab"*16, "data_b64": tiny, "filename": "x.bin"}),
-                ("n3-zero", {"engine": "n3", "seed": "00"*128, "data_b64": tiny, "filename": "x.bin"}),
-                ("n3-len", {"engine": "n3", "seed": "ab"*8, "data_b64": tiny, "filename": "x.bin"}),
+                ("n4-zero", {"engine": "n4", "seed": "00"*128, "data_b64": tiny, "filename": "x.bin"}),
+                ("n4-len", {"engine": "n4", "seed": "ab"*8, "data_b64": tiny, "filename": "x.bin"}),
             ]
             for name, body in cases:
                 st, data = http("POST", f"{base}/api/file/seal", body)
@@ -689,8 +490,8 @@ def main() -> int:
             import base64
             huge = base64.b64encode(b"A" * (8 * 1024 * 1024 + 1)).decode("ascii")
             st, data = http("POST", f"{base}/api/file/seal", {
-                "engine": "n3",
-                "seed": file_n3_roundtrip.seed,
+                "engine": "n4",
+                "seed": keygen.cache["n4_seed"],
                 "data_b64": huge,
                 "filename": "huge.bin",
             }, timeout=30)
@@ -709,13 +510,6 @@ def main() -> int:
             expect(data.get("passed") == 79 and data.get("total") == 79, f"expected 79/79, got {data}")
             vectors_n2_score.ms = data.get("elapsed_ms")
 
-        def vectors_n3():
-            st, data = http("POST", f"{base}/api/vectors/run", {"suite": "n3"}, timeout=60)
-            expect(st == 200 and data.get("ok"), f"n3 vectors failed: {st} {data}")
-            expect(data.get("failed") == 0, f"n3 failures: {data}")
-            expect(data.get("passed") == data.get("expected"), f"n3 expected {data.get('expected')} got {data}")
-            vectors_n3.detail = f"{data.get('passed')}/{data.get('total')} in {data.get('elapsed_ms')} ms across {data.get('backends')}"
-
         def index_piece2():
             req = urllib.request.Request(f"{base}/", headers={"Accept": "text/html"})
             with urllib.request.urlopen(req, timeout=5) as res:
@@ -732,35 +526,219 @@ def main() -> int:
                     data = res.read(8)
                 expect(data.startswith(magic), f"{path} is not a PNG")
 
+
+        def n4_roundtrip():
+            keys = keygen.cache
+            st, sealed = http("POST", f"{base}/api/seal", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "plaintext": "N4 playground hello",
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n4 seal failed: {st} {sealed}")
+            blob = bytes.fromhex(sealed["blob_hex"])
+            expect(blob.startswith(b"SN4F/"), f"N4 SN4F magic missing: {blob[:8]!r}")
+            expect(sealed["header"]["magic"] == "SN4F/", "N4 magic label")
+            expect(sealed["header"]["format"] == "SN4F", f"expected SN4F, got {sealed['header']}")
+            st, opened = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "blob_hex": sealed["blob_hex"],
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and opened.get("ok"), f"n4 open failed: {st} {opened}")
+            expect(opened.get("plaintext") == "N4 playground hello", f"plaintext mismatch: {opened}")
+            n4_roundtrip.blob = sealed["blob_hex"]
+            n4_roundtrip.seed = keys["n4_seed"]
+
+        def n4_0x22_roundtrip():
+            keys = keygen.cache
+            st, sealed = http("POST", f"{base}/api/seal", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "plaintext": "N4 0x22 playground hello",
+                "ad": "from:ohlo",
+                "format": "0x22",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n4 0x22 seal failed: {st} {sealed}")
+            blob = bytes.fromhex(sealed["blob_hex"])
+            expect(blob.startswith(b"SN4C/") and blob[5] == 0x22, f"bad 0x22 header: {blob[:8]!r}")
+            expect(sealed["header"]["format"] == "0x22", f"expected 0x22, got {sealed['header']}")
+            st, opened = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "blob_hex": sealed["blob_hex"],
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and opened.get("plaintext") == "N4 0x22 playground hello", f"0x22 open failed: {opened}")
+            n4_0x22_roundtrip.blob = sealed["blob_hex"]
+
+        def n4_tamper_and_wrong_key():
+            st, flipped = http("POST", f"{base}/api/flip", {
+                "blob_hex": n4_roundtrip.blob,
+                "target": "tag",
+            })
+            expect(st == 200 and flipped.get("ok"), f"n4 flip failed: {st} {flipped}")
+            a = bytes.fromhex(n4_roundtrip.blob)
+            b = bytes.fromhex(flipped["blob_hex"])
+            diffs = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+            expect(len(diffs) == 1 and (a[diffs[0]] ^ b[diffs[0]]).bit_count() == 1, "n4 flip was not a single bit")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": n4_roundtrip.seed,
+                "blob_hex": flipped["blob_hex"],
+                "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"flipped N4 blob should fail: {st} {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": n4_roundtrip.seed,
+                "blob_hex": n4_roundtrip.blob,
+                "ad": "from:eve",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N4 AD mismatch should fail: {st} {data}")
+            # Wrong key: a different policy-passing seed from keygen is n2_seed / a second call.
+            st, keys2 = http("POST", f"{base}/api/keygen", {})
+            expect(st == 200 and keys2.get("n4_seed"), f"second keygen failed: {keys2}")
+            expect(keys2["n4_seed"] != n4_roundtrip.seed, "second keygen reused the same N4 seed")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": keys2["n4_seed"],
+                "blob_hex": n4_roundtrip.blob,
+                "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"wrong N4 key should fail: {st} {data}")
+            err = data.get("error", "").lower()
+            expect(
+                "auth" in err or "wrong key" in err or "ad" in err or "modified" in err or "fail" in err,
+                f"unexpected wrong-key error: {data}",
+            )
+
+        def n4_rejects_n3():
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4",
+                "seed": n4_roundtrip.seed,
+                "blob_hex": leftover_n3_hex(),
+                "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N4 should reject an N3 blob: {st} {data}")
+            err = data.get("error", "")
+            low = err.lower()
+            expect("n3" in low and ("sn3c" in low or "cannot open" in low or "sn4c" in low),
+                   f"N4 rejection of N3 should be a clear error, got: {data}")
+
+        def file_n4_roundtrip():
+            keys = keygen.cache
+            st, sealed = http("POST", f"{base}/api/file/seal", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "filename": "sample.bin",
+                "data_b64": _b64(BINARY_MSG),
+                "ad": "file:n4",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n4 file seal failed: {st} {sealed}")
+            blob = _unb64(sealed["blob_b64"])
+            expect(blob.startswith(b"SN4F/"), f"bad n4 file magic: {blob[:8]!r}")
+            expect(sealed["download_name"].endswith(".n4f"), sealed.get("download_name"))
+            st, opened = http("POST", f"{base}/api/file/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "filename": sealed["download_name"],
+                "data_b64": sealed["blob_b64"],
+                "ad": "file:n4",
+            })
+            expect(st == 200 and opened.get("ok"), f"n4 file open failed: {st} {opened}")
+            expect(_unb64(opened["plaintext_b64"]) == BINARY_MSG, "n4 file plaintext mismatch")
+            st, flipped = http("POST", f"{base}/api/file/flip", {
+                "data_b64": sealed["blob_b64"],
+                "target": "tag",
+                "filename": "tampered.n4f",
+            })
+            expect(st == 200 and flipped.get("ok"), f"n4 file flip failed: {st} {flipped}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "data_b64": flipped["blob_b64"],
+                "ad": "file:n4",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"n4 flipped file should fail: {st} {data}")
+            # 0x22 file
+            st, sealed22 = http("POST", f"{base}/api/file/seal", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "filename": "sample.bin",
+                "data_b64": _b64(BINARY_MSG),
+                "ad": "file:n4",
+                "format": "0x22",
+            })
+            expect(st == 200 and sealed22.get("ok"), f"n4 0x22 file seal failed: {st} {sealed22}")
+            blob22 = _unb64(sealed22["blob_b64"])
+            expect(blob22.startswith(b"SN4C/") and blob22[5] == 0x22, f"bad 0x22 file header: {blob22[:8]!r}")
+            expect(sealed22["download_name"].endswith(".n4s"), sealed22.get("download_name"))
+            st, opened22 = http("POST", f"{base}/api/file/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "filename": sealed22["download_name"],
+                "data_b64": sealed22["blob_b64"],
+                "ad": "file:n4",
+            })
+            expect(st == 200 and opened22.get("ok"), f"n4 0x22 file open failed: {opened22}")
+            expect(_unb64(opened22["plaintext_b64"]) == BINARY_MSG, "n4 0x22 file plaintext mismatch")
+            # Leftover N3 file rejected by N4
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n4",
+                "seed": keys["n4_seed"],
+                "data_b64": leftover_n3_b64(),
+                "ad": "file:n3",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N4 should reject an N3 file: {st} {data}")
+            expect("n3" in data.get("error", "").lower(), f"clear N3-file error expected: {data}")
+
+        def vectors_n4():
+            st, data = http("POST", f"{base}/api/vectors/run", {"suite": "n4"}, timeout=180)
+            expect(st == 200 and data.get("ok"), f"n4 vectors failed: {st} {data}")
+            expect(data.get("failed") == 0, f"n4 failures: {data}")
+            expect(data.get("passed") == data.get("total") and data.get("total", 0) > 0,
+                   f"n4 expected all to pass, got {data}")
+            vectors_n4.detail = f"{data.get('passed')}/{data.get('total')} in {data.get('elapsed_ms')} ms"
+
+        def n4_hear():
+            st, data = http("POST", f"{base}/api/hear", {
+                "engine": "n4",
+                "blob_hex": n4_roundtrip.blob,
+            }, timeout=60)
+            expect(st == 200 and data.get("ok"), f"n4 hear failed: {st} {data}")
+            import base64
+            wav = base64.b64decode(data["wav_b64"])
+            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"n4 hear not a RIFF/WAV: {wav[:16]!r}")
+            expect(len(wav) > 44, "n4 WAV is too short")
+
         check("GET /api/info and honest banner", info_ok)
         check("POST /api/keygen (ephemeral, not all-zero)", keygen)
         check("N2 v6 seal/open with matching AD", n2_roundtrip)
         check("N2 AD mismatch is rejected", n2_ad_mismatch)
         check("N2 tag bit-flip is rejected", n2_bitflip)
-        check("N3 0x1C seal/open with matching AD", n3_roundtrip)
-        check("N3 AD mismatch is rejected", n3_ad_mismatch)
-        check("N3 tag bit-flip is rejected", n3_bitflip)
-        check("N3 header/nonce/ciphertext bit-flips are rejected", n3_section_flips)
-        check("Cross-open N2↔N3 is rejected both ways", cross_open)
+        check("Cross-open N2↔N4 is rejected; leftover N3 and engine=n3 are refused", cross_open)
         check("All-zero and wrong-length keys are rejected", bad_keys)
-        check("N2 hear returns a valid RIFF/WAV; N3 without a blob is rejected", hear_wav)
-        check("N3 Hear returns valid WAV, MIDI and PSID headers", n3_hear_headers)
-        check("N3 Hear is deterministic; different blobs differ", n3_hear_deterministic)
-        check("N3 Hear ultima style is distinct, deterministic, and optional", n3_hear_ultima_style)
-        check("N3 Hear castle style is distinct, deterministic, and optional", n3_hear_castle_style)
+        check("N2 hear returns a valid RIFF/WAV; engine=n3 is refused", hear_wav)
         check("N2 seed path seals/opens a v9 stream", n2_v9_seed)
         check("Vetted AES-GCM-SIV (or honest 501)", vetted_path)
         check("Logo and staff PNGs are served", index_assets)
         check("Files/Check tabs and piece 2 info", index_piece2)
         check("N2 v9 binary file round-trip with AD", file_n2_roundtrip)
-        check("N3 0x1C binary file round-trip with AD", file_n3_roundtrip)
         check("Vetted SIV1 binary file round-trip with AD", file_vetted_roundtrip)
         check("File 1-bit tamper rejection on all engines", file_bitflip_all)
-        check("File cross-open N2↔N3 is rejected both ways", file_cross_open)
+        check("File cross-open N2↔N4 is rejected both ways", file_cross_open)
         check("File oversize and invalid keys are rejected", file_bad_keys_and_oversize)
         check("Vector runner: N2 app vectors 6/6", vectors_n2_app)
         check("Vector runner: N2 score vectors 79/79", vectors_n2_score)
-        check("Vector runner: N3 004 AEAD vectors", vectors_n3)
+        check("N4 SN4F text seal/open with matching AD", n4_roundtrip)
+        check("N4 0x22 text seal/open with matching AD", n4_0x22_roundtrip)
+        check("N4 tamper, AD mismatch, and wrong key are rejected", n4_tamper_and_wrong_key)
+        check("Leftover N3 blob is rejected by N4 with a clear error", n4_rejects_n3)
+        check("N4 SN4F and 0x22 file round-trips; tamper and leftover N3 file rejected", file_n4_roundtrip)
+        check("N4 earworm from a sealed blob is a valid WAV", n4_hear)
+        check("Vector runner: N4 block + 0x1C + 0x22", vectors_n4)
 
         # Shut the server down via the token if we have it; otherwise terminate.
         if token:

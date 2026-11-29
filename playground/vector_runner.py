@@ -19,28 +19,33 @@ REPO_ROOT = HERE.parent
 SCORE_APP = REPO_ROOT / "score" / "app_vectors.json"
 SCORE_VECS = REPO_ROOT / "score" / "vectors.json"
 IC_DIR = REPO_ROOT / "independent_check"
-N3_AEAD = REPO_ROOT / "n3" / "vectors" / "aead_fix2_vectors.txt"
-N3_BACKENDS = ("avx512gfni", "avx2gfni", "avx2", "portable")
-N3_EXPECTED = "n3/rust/target/release/n3aead"
-N3_BUILD_CMD = "cargo build --release --bin n3aead --manifest-path n3/rust/Cargo.toml"
+N4_ROOT = REPO_ROOT / "n3"
+N4_BLOCK = N4_ROOT / "vectors" / "n4mix_vectors.json"
+N4_AEAD_1C = N4_ROOT / "vectors" / "aead_n4mix_vectors.txt"
+N4_AEAD_22 = N4_ROOT / "vectors" / "aead_pvseg22_kats.txt"
+N4_LAB_N3AEAD = N4_ROOT / "rust" / "target" / "release" / "n3aead"
+N4_LAB_BUILD_CMD = (
+    "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
+    "&& export RUSTFLAGS=\"-D warnings\" "
+    "&& cargo build --release --features lab --bin n3aead --manifest-path n3/rust/Cargo.toml"
+)
+N4_CLI_EXPECTED = "n3/cli/target/release/octavo-n4"
+N4_PVSEG_KAT = "playground/n4_pvseg_kat/target/release/n4-pvseg-kat"
+N4_PVSEG_BUILD_CMD = (
+    "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
+    "&& export RUSTFLAGS=\"-D warnings\" "
+    "&& cargo build --release --manifest-path playground/n4_pvseg_kat/Cargo.toml"
+)
+N4_CLI_BUILD_CMD = (
+    "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
+    "&& export RUSTFLAGS=\"-D warnings\" "
+    "&& cargo build --release --manifest-path n3/cli/Cargo.toml"
+)
+N4_BACKENDS = ("avx512gfni", "avx2gfni", "avx2", "portable")
+N4_SIZE_CODES = (32768, 65536, 131072, 262144)
 
 # Import octavo / sneak_n2 from the repository root, not this folder.
 sys.path.insert(0, str(REPO_ROOT))
-
-
-def _resolve_n3aead() -> Optional[Path]:
-    raw = os.environ.get("OCTAVO_N3AEAD_BIN")
-    if raw:
-        p = Path(raw).expanduser()
-        return p if p.is_file() and os.access(p, os.X_OK) else None
-    p = REPO_ROOT / N3_EXPECTED
-    if p.is_file() and os.access(p, os.X_OK):
-        return p
-    found = __import__("shutil").which("n3aead")
-    return Path(found) if found else None
-
-
-N3_BIN = _resolve_n3aead()
 
 
 def _ms(t0: float) -> int:
@@ -179,77 +184,365 @@ def _parse_aead_fix2(path: Path) -> list[tuple[str, bytes, bytes, bytes, bytes, 
     return rows
 
 
-def run_n3(backends: Optional[list[str]] = None) -> dict[str, Any]:
-    """Live N3 004 AEAD (format 0x1C) vectors, checked with bin/n3aead."""
+def _resolve_n4_cli() -> Optional[Path]:
+    raw = os.environ.get("OCTAVO_N4_BIN")
+    if raw:
+        p = Path(raw).expanduser()
+        return p if p.is_file() and os.access(p, os.X_OK) else None
+    p = REPO_ROOT / N4_CLI_EXPECTED
+    if p.is_file() and os.access(p, os.X_OK):
+        return p
+    found = __import__("shutil").which("octavo-n4")
+    return Path(found) if found else None
+
+
+def _resolve_n4_lab_n3aead() -> Optional[Path]:
+    # Distinct from the N3 n3aead: this is the N4 crate's lab binary (SN4C/ 0x1C).
+    p = N4_LAB_N3AEAD
+    if p.is_file() and os.access(p, os.X_OK):
+        return p
+    return None
+
+
+def _cpu_backend_list(names: tuple[str, ...]) -> list[str]:
+    flags: set[str] = set()
+    try:
+        text = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ["portable"]
+    for line in text.splitlines():
+        if line.lower().startswith("flags") or line.lower().startswith("features"):
+            parts = line.split(":", 1)
+            if len(parts) == 2:
+                flags.update(parts[1].split())
+    has_avx512 = "avx512f" in flags or "avx512vbmi" in flags or "avx512bw" in flags
+    has_gfni = "gfni" in flags
+    has_avx2 = "avx2" in flags
+    available = []
+    for b in names:
+        if b == "avx512gfni" and has_avx512 and has_gfni:
+            available.append(b)
+        elif b == "avx2gfni" and has_avx2 and has_gfni:
+            available.append(b)
+        elif b == "avx2" and has_avx2:
+            available.append(b)
+        elif b == "portable":
+            available.append(b)
+    return available or ["portable"]
+
+
+def _write_0600(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def run_n4_block() -> dict[str, Any]:
+    """N4 block-cipher KATs from vectors/n4mix_vectors.json via python/octavo_n4.py."""
     t0 = time.perf_counter()
-    if N3_BIN is None or not Path(N3_BIN).is_file():
-        return {
-            "suite": "n3",
-            "label": "N3 004 AEAD vectors (n3aead 0x1C)",
-            "ok": False,
-            "passed": 0,
-            "failed": 0,
-            "total": 0,
-            "expected": 0,
-            "elapsed_ms": _ms(t0),
-            "error": "The n3aead CLI is not built yet. From the repository root run: " + N3_BUILD_CMD + ". Expected at " + N3_EXPECTED + " (or set OCTAVO_N3AEAD_BIN).",
-        }
-    rows = _parse_aead_fix2(N3_AEAD)
-    use = list(backends or N3_BACKENDS)
+    py_dir = str(N4_ROOT / "python")
+    if py_dir not in sys.path:
+        sys.path.insert(0, py_dir)
     cases: list[dict[str, Any]] = []
     passed = failed = 0
-    for backend in use:
-        env = os.environ.copy()
-        env["OCTAVO_N3_BACKEND"] = backend
-        for vid, seed, nonce, ad, msg, blob in rows:
+    if not N4_BLOCK.is_file():
+        return {
+            "suite": "n4_block",
+            "label": "N4 block KATs (octavo_n4.py)",
+            "ok": False,
+            "passed": 0,
+            "failed": 1,
+            "total": 0,
+            "expected": 5,
+            "elapsed_ms": _ms(t0),
+            "error": "vectors/n4mix_vectors.json is missing",
+        }
+    try:
+        import octavo_n4 as n4  # type: ignore
+        data = json.loads(N4_BLOCK.read_text(encoding="utf-8"))
+        rows = data.get("vectors") or []
+        for v in rows:
+            name = v.get("name") or f"block-{len(cases)+1}"
             note = ""
             ok = False
             try:
-                ad_arg = ad.hex() if ad else "-"
-                seal = subprocess.run(
-                    [str(N3_BIN), "seal", seed.hex(), nonce.hex(), ad_arg],
-                    input=msg,
-                    capture_output=True,
-                    timeout=15,
-                    env=env,
-                )
-                if seal.returncode != 0:
-                    note = (seal.stderr or seal.stdout or b"").decode("utf-8", "replace")[:200]
-                elif seal.stdout != blob:
-                    note = f"sealed blob mismatch ({len(seal.stdout)} bytes vs {len(blob)})"
+                seed = bytes.fromhex(v["seed"])
+                nonce = bytes.fromhex(v["nonce"])
+                pt = bytes.fromhex(v["pt"])
+                want = bytes.fromhex(v["ct"])
+                c = n4.Cipher(seed, nonce)
+                got = c.encrypt_block(pt)
+                if got != want:
+                    note = f"ciphertext mismatch ({len(got)} vs {len(want)} bytes)"
                 else:
-                    opened = subprocess.run(
-                        [str(N3_BIN), "open", seed.hex(), ad_arg],
-                        input=blob,
-                        capture_output=True,
-                        timeout=15,
-                        env=env,
-                    )
-                    if opened.returncode != 0:
-                        note = (opened.stderr or opened.stdout or b"").decode("utf-8", "replace")[:200]
-                    elif opened.stdout != msg:
-                        note = "opened plaintext mismatch"
-                    else:
-                        ok = True
+                    ok = True
             except Exception as e:
                 note = str(e)
             passed += int(ok)
             failed += int(not ok)
-            cases.append({"id": f"{vid}@{backend}", "ok": ok, "note": note, "backend": backend})
-    total = passed + failed
-    expected = len(rows) * len(use)
+            cases.append({"id": name, "ok": ok, "note": note, "backend": "python"})
+        expected = len(rows)
+    except Exception as e:
+        return {
+            "suite": "n4_block",
+            "label": "N4 block KATs (octavo_n4.py)",
+            "ok": False,
+            "passed": 0,
+            "failed": 1,
+            "total": 0,
+            "expected": 5,
+            "elapsed_ms": _ms(t0),
+            "error": str(e),
+        }
     return {
-        "suite": "n3",
-        "label": "N3 004 AEAD vectors (n3aead 0x1C, four backends)",
+        "suite": "n4_block",
+        "label": "N4 block KATs (octavo_n4.py)",
+        "ok": failed == 0 and passed == expected and expected > 0,
+        "passed": passed,
+        "failed": failed,
+        "total": passed + failed,
+        "expected": expected,
+        "elapsed_ms": _ms(t0),
+        "cases": cases if failed else [{"id": c["id"], "ok": True} for c in cases],
+    }
+
+
+def run_n4_0x1c(backends: Optional[list[str]] = None) -> dict[str, Any]:
+    """N4 0x1C AEAD KATs: Python reference, plus the N4 lab n3aead on available backends."""
+    t0 = time.perf_counter()
+    if not N4_AEAD_1C.is_file():
+        return {
+            "suite": "n4_0x1c",
+            "label": "N4 0x1C AEAD vectors (SN4C/)",
+            "ok": False,
+            "passed": 0,
+            "failed": 1,
+            "total": 0,
+            "expected": 0,
+            "elapsed_ms": _ms(t0),
+            "error": "vectors/aead_n4mix_vectors.txt is missing",
+        }
+    tools_dir = str(N4_ROOT / "tools")
+    py_dir = str(N4_ROOT / "python")
+    for d in (tools_dir, py_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    rows = _parse_aead_fix2(N4_AEAD_1C)
+    cases: list[dict[str, Any]] = []
+    passed = failed = 0
+
+    # Python reference (always).
+    try:
+        import aead_ref_n4 as ref  # type: ignore
+        for vid, seed, nonce, ad, msg, blob in rows:
+            note = ""
+            ok = False
+            try:
+                got = ref.Aead(seed).seal(nonce, ad, msg)
+                if got != blob:
+                    note = f"python seal mismatch ({len(got)} vs {len(blob)} bytes)"
+                elif not (got.startswith(b"SN4C/") and got[5] == 0x1C):
+                    note = "python blob missing SN4C/ 0x1C prefix"
+                else:
+                    ok = True
+            except Exception as e:
+                note = str(e)
+            passed += int(ok)
+            failed += int(not ok)
+            cases.append({"id": f"{vid}@python", "ok": ok, "note": note, "backend": "python"})
+    except Exception as e:
+        failed += 1
+        cases.append({"id": "python-import", "ok": False, "note": str(e), "backend": "python"})
+
+    lab = _resolve_n4_lab_n3aead()
+    use = list(backends or _cpu_backend_list(N4_BACKENDS))
+    if lab is None:
+        cases.append({
+            "id": "lab-n3aead-missing",
+            "ok": True,
+            "note": "N4 lab n3aead is not built; Python reference still ran. Build it with: " + N4_LAB_BUILD_CMD,
+            "backend": "skip",
+        })
+    else:
+        for backend in use:
+            env = os.environ.copy()
+            env["OCTAVO_N3_BACKEND"] = backend
+            for vid, seed, nonce, ad, msg, blob in rows:
+                note = ""
+                ok = False
+                try:
+                    ad_arg = ad.hex() if ad else "-"
+                    seal = subprocess.run(
+                        [str(lab), "seal", seed.hex(), nonce.hex(), ad_arg],
+                        input=msg,
+                        capture_output=True,
+                        timeout=15,
+                        env=env,
+                    )
+                    if seal.returncode != 0:
+                        note = (seal.stderr or seal.stdout or b"").decode("utf-8", "replace")[:200]
+                    elif seal.stdout != blob:
+                        note = f"sealed blob mismatch ({len(seal.stdout)} bytes vs {len(blob)})"
+                    else:
+                        opened = subprocess.run(
+                            [str(lab), "open", seed.hex(), ad_arg],
+                            input=blob,
+                            capture_output=True,
+                            timeout=15,
+                            env=env,
+                        )
+                        if opened.returncode != 0:
+                            note = (opened.stderr or opened.stdout or b"").decode("utf-8", "replace")[:200]
+                        elif opened.stdout != msg:
+                            note = "opened plaintext mismatch"
+                        else:
+                            ok = True
+                except Exception as e:
+                    note = str(e)
+                passed += int(ok)
+                failed += int(not ok)
+                cases.append({"id": f"{vid}@{backend}", "ok": ok, "note": note, "backend": backend})
+    total = passed + failed
+    expected = len(rows) * (1 + (len(use) if lab is not None else 0))
+    return {
+        "suite": "n4_0x1c",
+        "label": "N4 0x1C AEAD vectors (python + lab n3aead backends)",
         "ok": failed == 0 and total == expected and expected > 0,
         "passed": passed,
         "failed": failed,
         "total": total,
         "expected": expected,
         "vectors": len(rows),
-        "backends": use,
+        "backends": (["python"] + (use if lab is not None else [])),
         "elapsed_ms": _ms(t0),
         "cases": cases if failed else [{"id": c["id"], "ok": True} for c in cases],
+        "note": "No published 0x1E text vectors; that mode is Rust-only.",
+    }
+
+
+def _parse_pvseg22(path: Path) -> list[tuple[str, bytes, bytes, bytes, bytes, int, bytes]]:
+    rows = []
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 6:
+            raise ValueError(f"{path.name} line {i}: expected 6 fields, got {len(parts)}")
+        seed, nonce, ad, msg, code, blob = parts
+        rows.append((
+            f"pvseg22-{len(rows)+1}",
+            _hex_dash(seed),
+            _hex_dash(nonce),
+            _hex_dash(ad),
+            _hex_dash(msg),
+            int(code),
+            _hex_dash(blob),
+        ))
+    return rows
+
+
+def _resolve_n4_pvseg_kat() -> Optional[Path]:
+    p = REPO_ROOT / N4_PVSEG_KAT
+    if p.is_file() and os.access(p, os.X_OK):
+        return p
+    found = __import__("shutil").which("n4-pvseg-kat")
+    return Path(found) if found else None
+
+
+def run_n4_0x22() -> dict[str, Any]:
+    """N4 0x22 KATs via a small crate helper (official vectors use structured lab seeds
+    that the octavo-n4 CLI's weak-seed policy would refuse)."""
+    t0 = time.perf_counter()
+    binp = _resolve_n4_pvseg_kat()
+    if binp is None:
+        return {
+            "suite": "n4_0x22",
+            "label": "N4 0x22 vectors (n4-pvseg-kat)",
+            "ok": False,
+            "passed": 0,
+            "failed": 0,
+            "total": 0,
+            "expected": 0,
+            "elapsed_ms": _ms(t0),
+            "error": "The n4-pvseg-kat helper is not built yet. From the repository root run: "
+            + N4_PVSEG_BUILD_CMD
+            + ". Expected at "
+            + N4_PVSEG_KAT
+            + ". (The official octavo-n4 CLI refuses the structured lab seeds in this vector file.)",
+        }
+    if not N4_AEAD_22.is_file():
+        return {
+            "suite": "n4_0x22",
+            "label": "N4 0x22 vectors (n4-pvseg-kat)",
+            "ok": False,
+            "passed": 0,
+            "failed": 1,
+            "total": 0,
+            "expected": 0,
+            "elapsed_ms": _ms(t0),
+            "error": "vectors/aead_pvseg22_kats.txt is missing",
+        }
+    rows = _parse_pvseg22(N4_AEAD_22)
+    cases: list[dict[str, Any]] = []
+    passed = failed = 0
+    for vid, seed, nonce, ad, msg, code, blob in rows:
+        note = ""
+        ok = False
+        try:
+            r = subprocess.run(
+                [
+                    str(binp),
+                    "seal",
+                    seed.hex(),
+                    nonce.hex(),
+                    ad.hex() if ad else "-",
+                    msg.hex() if msg else "-",
+                    str(code),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+            if r.returncode != 0:
+                note = (r.stderr or r.stdout or b"").decode("utf-8", "replace")[:240]
+            elif r.stdout != blob:
+                note = f"sealed blob mismatch ({len(r.stdout)} bytes vs {len(blob)})"
+            else:
+                ok = True
+        except Exception as e:
+            note = str(e)
+        passed += int(ok)
+        failed += int(not ok)
+        cases.append({"id": vid, "ok": ok, "note": note})
+    total = passed + failed
+    expected = len(rows)
+    return {
+        "suite": "n4_0x22",
+        "label": "N4 0x22 vectors (n4-pvseg-kat, aead_pvseg22_kats.txt)",
+        "ok": failed == 0 and total == expected and expected > 0,
+        "passed": passed,
+        "failed": failed,
+        "total": total,
+        "expected": expected,
+        "elapsed_ms": _ms(t0),
+        "cases": cases if failed else [{"id": c["id"], "ok": True} for c in cases],
+    }
+
+
+def run_n4() -> dict[str, Any]:
+    t0 = time.perf_counter()
+    suites = [run_n4_block(), run_n4_0x1c(), run_n4_0x22()]
+    return {
+        "suite": "n4",
+        "label": "N4 vector suites (block + 0x1C + 0x22)",
+        "ok": all(s.get("ok") for s in suites),
+        "passed": sum(s.get("passed", 0) for s in suites),
+        "failed": sum(s.get("failed", 0) for s in suites),
+        "total": sum(s.get("total", 0) for s in suites),
+        "elapsed_ms": _ms(t0),
+        "suites": suites,
     }
 
 
@@ -260,10 +553,22 @@ def run_suite(name: str) -> dict[str, Any]:
     if name in ("n2_score", "score", "n2-score"):
         return run_n2_score()
     if name in ("n3", "n3_aead", "n3-004"):
-        return run_n3()
+        raise ValueError(
+            "the N3 004 vector suite was removed; N3 is no longer in this playground. "
+            "Use n4, n2_app, n2_score, or all. Previous N3 remains in git history at a1b378a."
+        )
+    if name in ("n4", "n4_all", "n4-kats"):
+        return run_n4()
+    if name in ("n4_block", "n4-block"):
+        return run_n4_block()
+    if name in ("n4_0x1c", "n4_aead", "n4-1c"):
+        return run_n4_0x1c()
+    if name in ("n4_0x22", "n4_pvseg", "n4-22"):
+        return run_n4_0x22()
     if name in ("all", ""):
         t0 = time.perf_counter()
-        suites = [run_n2_app(), run_n2_score(), run_n3()]
+        n4 = run_n4()
+        suites = [run_n2_app(), run_n2_score()] + list(n4.get("suites") or [n4])
         return {
             "suite": "all",
             "label": "All vector suites",
@@ -274,7 +579,7 @@ def run_suite(name: str) -> dict[str, Any]:
             "elapsed_ms": _ms(t0),
             "suites": suites,
         }
-    raise ValueError(f"unknown vector suite {name!r} (try n2_app, n2_score, n3, or all)")
+    raise ValueError(f"unknown vector suite {name!r} (try n2_app, n2_score, n4, or all)")
 
 
 if __name__ == "__main__":

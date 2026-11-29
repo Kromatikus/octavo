@@ -1,0 +1,9 @@
+   Compiling hull-lab v0.1.0 (/workspace/octavo_n4_review1/review_probes/lab)
+    Finished `release` profile [optimized] target(s) in 0.37s
+     Running tests/n4_tie.rs (target/release/build/hull-lab/c4628a256910da62/out/n4_tie-c4628a256910da62)
+
+running 1 test
+test n4_lab_matches_python_and_tie_spreads ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

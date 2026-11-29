@@ -47,7 +47,7 @@ fn pv_roundtrip_sizes() {
         let ad = r.bytes(len % 300);
         let b = a.seal(&N1, &ad, &m).unwrap();
         assert_eq!(b.len(), OVERHEAD + len);
-        assert_eq!(&b[..5], b"SN3C/");
+        assert_eq!(&b[..5], b"SN4C/");
         assert_eq!(b[5], PV_FORMAT);
         assert_eq!(a.open(&ad, &b).unwrap(), m, "len {len}");
         if len > 0 {
@@ -194,7 +194,8 @@ fn pv_kat_stable() {
     let d: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(d, KAT_DIGEST, "0x1E construction changed");
 }
-const KAT_DIGEST: &str = "47a507efeb2078e748380c1909784d0638645ddd534a01a0ac561017c65e28fc";
+// N4-mix (tie layer, SN4C/); N3 was 47a507ef...
+const KAT_DIGEST: &str = "9290b65ab93fe2b161008f3abcaca6cf6dc8d0ae3beace60960ac19d1439d51f";
 
 #[test]
 fn pv_ctr_binds_nonce() {
@@ -277,7 +278,7 @@ fn pv_forgery_and_hostile_inputs() {
         let n = (r.next() as usize) % 80;
         let mut blob = r.bytes(n);
         if i % 7 == 0 && n >= 6 {
-            blob[..5].copy_from_slice(b"SN3C/");
+            blob[..5].copy_from_slice(b"SN4C/");
             blob[5] = PV_FORMAT;
         }
         let _ = a.open(b"ad", &blob);

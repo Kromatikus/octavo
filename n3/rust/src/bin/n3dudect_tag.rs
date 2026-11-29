@@ -4,7 +4,7 @@
 //!   cteq : ct_eq(32-byte tag) where the mismatch is in byte 0 (class 0) vs only byte 31 (class 1)
 //!   open : Aead::open on a 300-byte blob whose tag is wrong in byte 0 vs only byte 31
 //!   eqne : ct_eq with equal tags (class 0) vs random tags (class 1)
-use octavo_n3_draft3::aead::{ct_eq, Aead};
+use octavo_n4::aead::{ct_eq, Aead};
 use std::hint::black_box;
 use std::time::Instant;
 

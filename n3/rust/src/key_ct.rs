@@ -2,7 +2,9 @@
 //! No key-dependent branches, loop counts, or addresses.
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
+#[cfg(any(test, feature = "lab"))]
 use crate::gf;
+#[cfg(any(test, feature = "lab"))]
 use crate::sbox_aff::KeyedSbox;
 #[cfg(test)]
 use crate::SM4_SBOX;
@@ -187,6 +189,7 @@ fn ct_load256(table: &[u8; 256], idx: u8) -> u8 {
 /// the keyed SM4 map. The input x (or y) is a public counter; the field
 /// inverse is table-free and constant-time. Bit-identical to the old
 /// 256×256 masked-scan construction, but much faster, and with no HashSet.
+#[cfg(any(test, feature = "lab"))]
 pub(crate) fn tables_from_keyed(ks: &KeyedSbox) -> ([u8; 256], [u8; 256]) {
     let mut fwd = [0u8; 256];
     for x in 0..256 {
@@ -203,6 +206,7 @@ pub(crate) fn tables_from_keyed(ks: &KeyedSbox) -> ([u8; 256], [u8; 256]) {
     (fwd, inv)
 }
 
+#[cfg(test)]
 pub(crate) fn keyed_sbox_ct(a1: &[u8; 8], b1: u8, a2: &[u8; 8], b2: u8) -> ([u8; 256], [u8; 256]) {
     tables_from_keyed(&KeyedSbox::new(a1, b1, a2, b2))
 }
@@ -237,7 +241,14 @@ pub(crate) fn ct_tables_equal(a: &[u8; 256], b: &[u8; 256]) -> u8 {
 }
 
 /// Smallest d in {0,1,2,3} such that (sm ⊕ d) differs from both s and s2.
-/// Always tries all four, then constant-time-selects the first that works.
+///
+/// `d = 0` is the normal, non-degenerate case: SM is already distinct from
+/// S and S2, so the output bias is left unchanged. A working d always exists:
+/// the four candidates SM, SM⊕1, SM⊕2, SM⊕3 are pairwise distinct, and at most
+/// two of them can equal {S, S2}, so at least two succeed. In particular this
+/// never returns 0 when SM already equals S or S2 (that would leave the
+/// collision in place). Always tries all four, then constant-time-selects
+/// the first that works.
 pub(crate) fn sbox_distinct_delta(s: &[u8; 256], s2: &[u8; 256], sm: &[u8; 256]) -> u8 {
     let mut chosen = 3u8;
     let mut have = 0u8;
@@ -257,7 +268,31 @@ pub(crate) fn sbox_distinct_delta(s: &[u8; 256], s2: &[u8; 256], sm: &[u8; 256])
         chosen = (d & m) | (chosen & !m);
         have |= ok;
     }
+    // Post-condition (debug only): a working d was found, and if SM collided
+    // with S or S2 then d is not 0. A release build keeps the CT search above
+    // and does not change any output; this never fires when that search is
+    // correct, so normal keys are unchanged.
+    debug_assert_eq!(have, 1, "sbox_distinct_delta: no d in {{0,1,2,3}} works");
+    debug_assert!(
+        table_ne(sm, s) & table_ne(sm, s2) == 1 || chosen != 0,
+        "sbox_distinct_delta: refused to leave a collision at d=0"
+    );
+    debug_assert!(table_ne_xd(sm, s, chosen) & table_ne_xd(sm, s2, chosen) == 1);
     chosen
+}
+
+/// 1 if a and b differ as tables, else 0. Branchless.
+fn table_ne(a: &[u8; 256], b: &[u8; 256]) -> u8 {
+    1 ^ ct_tables_equal(a, b)
+}
+
+/// 1 if (a ⊕ d) differs from b as tables, else 0. Branchless.
+fn table_ne_xd(a: &[u8; 256], b: &[u8; 256], d: u8) -> u8 {
+    let mut acc = 0u8;
+    for i in 0..256 {
+        acc |= (a[i] ^ d) ^ b[i];
+    }
+    1 ^ ((((acc as u16).wrapping_sub(1)) >> 8) as u8)
 }
 
 /// Inverse of a 64-permutation with public-address stores only.
@@ -342,6 +377,135 @@ mod tests {
             }
             let a = gl2_from_bytes(&b);
             assert!(bitmat_invertible(&a), "singular at n={n}");
+        }
+    }
+
+    fn perm_xor(base: &[u8; 256], c: u8) -> [u8; 256] {
+        let mut t = [0u8; 256];
+        for i in 0..256 {
+            t[i] = base[i] ^ c;
+        }
+        t
+    }
+
+    /// Independent check: smallest d in 0..4 with (sm⊕d) != s and != s2, else 0xFF.
+    fn naive_delta(s: &[u8; 256], s2: &[u8; 256], sm: &[u8; 256]) -> u8 {
+        for d in 0..4u8 {
+            if *sm == *s && d == 0 {
+                continue;
+            }
+            let mut ne_s = false;
+            let mut ne_s2 = false;
+            for i in 0..256 {
+                let y = sm[i] ^ d;
+                ne_s |= y != s[i];
+                ne_s2 |= y != s2[i];
+            }
+            if ne_s && ne_s2 {
+                return d;
+            }
+        }
+        0xFF
+    }
+
+    #[test]
+    fn sm_distinct_delta_never_leaves_a_collision() {
+        // Fixed permutation: SM4. Exhaust every pair of output-bias
+        // relationships (ds, ds2) = (sm⊕s, sm⊕s2). 256*256 = 65536 cases.
+        let base = crate::SM4_SBOX;
+        let mut saw_d = [0u64; 4];
+        let mut collisions = 0u64;
+        for ds in 0..256u16 {
+            for ds2 in 0..256u16 {
+                let s = perm_xor(&base, ds as u8);
+                let s2 = perm_xor(&base, ds2 as u8);
+                let sm = base;
+                let d = sbox_distinct_delta(&s, &s2, &sm);
+                assert_eq!(d, naive_delta(&s, &s2, &sm), "mismatch ds={ds} ds2={ds2}");
+                assert!(d <= 3);
+                let smashed = perm_xor(&sm, d);
+                assert_ne!(smashed, s, "SM⊕d == S at ds={ds} ds2={ds2} d={d}");
+                assert_ne!(smashed, s2, "SM⊕d == S2 at ds={ds} ds2={ds2} d={d}");
+                let raw_collides = sm == s || sm == s2;
+                if raw_collides {
+                    collisions += 1;
+                    assert_ne!(d, 0, "d=0 left a collision ds={ds} ds2={ds2}");
+                } else {
+                    assert_eq!(d, 0, "changed a non-degenerate SM ds={ds} ds2={ds2}");
+                }
+                saw_d[d as usize] += 1;
+            }
+        }
+        // Two raw collisions per S (sm==s and, when s!=s2, sm==s2): 256 + 255 = 511.
+        // When s==s2==sm, that is one of the 256 sm==s cases already counted.
+        // sm==s: 256 (any ds2, ds=0). sm==s2 but sm!=s: 255 (ds2=0, ds!=0). Total 511.
+        assert_eq!(collisions, 511);
+        assert!(saw_d[0] > 0 && saw_d[1] > 0);
+        // d=0 is the common (already-distinct) case; never used to "fix" a collision.
+        assert_eq!(saw_d[0] + saw_d[1] + saw_d[2] + saw_d[3], 65536);
+    }
+
+    #[test]
+    fn sm_distinct_delta_unrelated_tables_and_schedule_keys() {
+        // Statistical: random-looking unrelated tables. Also 64 live key
+        // schedules (1024 S/S2/SM triples): every triple is pairwise distinct,
+        // and the tweak is 0 whenever the raw SM was already distinct.
+        let mut st = 0xC0FF_EE12_3456_789Au64;
+        let mut next = || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        let mut mk = |xor: u8| {
+            let mut t = [0u8; 256];
+            for i in 0..256 {
+                t[i] = (next() as u8).wrapping_add(i as u8).wrapping_add(xor);
+            }
+            // Not necessarily a permutation; the tweak only cares about table equality.
+            t
+        };
+        let mut d0 = 0u32;
+        let mut dnz = 0u32;
+        for _ in 0..4096 {
+            let s = mk(1);
+            let s2 = mk(2);
+            let sm = mk(3);
+            let d = sbox_distinct_delta(&s, &s2, &sm);
+            assert_eq!(d, naive_delta(&s, &s2, &sm));
+            let smashed = perm_xor(&sm, d);
+            assert_ne!(smashed, s);
+            assert_ne!(smashed, s2);
+            if sm == s || sm == s2 {
+                assert_ne!(d, 0);
+                dnz += 1;
+            } else {
+                assert_eq!(d, 0);
+                d0 += 1;
+            }
+        }
+        assert!(d0 > 4000, "expected almost all random tables already distinct, got d0={d0}");
+        let _ = dnz;
+
+        for k in 0..64u32 {
+            let mut seed = [0u8; 128];
+            let mut nonce = [0u8; 16];
+            for i in 0..128 {
+                seed[i] = (k.wrapping_mul(17).wrapping_add(i as u32).wrapping_mul(0x9E3779B9) >> 8) as u8;
+            }
+            seed[0] |= 1;
+            for i in 0..16 {
+                nonce[i] = (k.wrapping_mul(13).wrapping_add(i as u32) as u8).wrapping_mul(19);
+            }
+            let c = crate::Cipher::new(&seed, &nonce);
+            for (r, rd) in c.rounds.iter().enumerate() {
+                let (s, _) = tables_from_keyed(&rd.ks);
+                let (s2, _) = tables_from_keyed(&rd.ks2);
+                let (sm, _) = tables_from_keyed(&rd.ksm);
+                assert_ne!(s, s2, "S==S2 k={k} r={r}");
+                assert_ne!(s, sm, "S==SM k={k} r={r}");
+                assert_ne!(s2, sm, "S2==SM k={k} r={r}");
+            }
         }
     }
 }

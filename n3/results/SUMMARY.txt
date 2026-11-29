@@ -1,0 +1,125 @@
+# octavo_n4_stream1 — n3file 0x22 streaming (no 1 GiB cap)
+
+Work folder: /workspace/octavo_n4_stream1
+Source copy of /workspace/octavo_n4_combined1 (left untouched).
+Local only: no push, no posting, no freeze.
+Finished Sunday, Nov 29, 2026, 1:48 PM ET (America/New_York). rustc 1.100.0.
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+## Design chosen
+
+Seal is a single pass over the plaintext with one-segment lookahead (to set
+the last-segment flag). Each segment is POLYVAL-SIV sealed on its own; the
+final tag, which binds the stored tag list, the segment count and the total
+length, is written after the last segment. stdin is accepted; no spool and
+no second pass are needed, because a segment tag does not depend on the
+total message length.
+
+Open is two passes over a seekable blob:
+  1. Walk the stored segment tags (seeking over ciphertext) and verify the
+     final tag before any decrypt. No plaintext is allocated or written.
+  2. Rewind and decrypt+verify segments in batches of at most 2 × threads,
+     writing plaintext to a private 0600 temporary file in the output
+     directory. That file is published with an atomic link/rename only after
+     every segment verifies. On failure it is wiped and removed, so no
+     output file is left and 0 bytes are released.
+For `-o -`, plaintext is also completed in a temp and copied to stdout only
+on success. Non-seekable ciphertext (stdin, or a named pipe) is spooled to
+a private temp, then opened the same way. n3file does not use
+`open_stream_provisional`.
+
+Memory is about 2 × threads × segment size, plus 32 bytes per segment for
+the stored-tag list. The in-memory crate APIs (`AeadPvSeg::{seal,open}`)
+keep the historical 1 GiB cap and stay byte-identical. The n3file streaming
+path has no 1 GiB cap; it only refuses a message whose tag list would exceed
+256 MiB (8,388,608 segments: 256 GiB at 32 KiB, 2 TiB at 256 KiB) or whose
+lengths overflow.
+
+## Identity
+
+Streaming seal output is byte-identical to the in-memory `seal_with_code`
+path for every size that path supports, all four size codes (32/64/128/256
+KiB), and thread counts 1/2/4/8. Official vectors/aead_pvseg22_kats.txt
+(6+ KATs) match both the in-memory sealer and the streaming sealer, and
+streaming open recovers the plaintext.
+
+A 64 MiB CLI check with a fixed `--test-file-nonce` showed file seal ==
+stdin seal (`-j 8` vs `-j 4`), and both file open and stdin open (spool
+path) recovered the plaintext.
+
+A 5 GiB streamed 0x22 blob opened back to a byte-identical file. After the
+tamper suite restored the blob, it still opened and matched.
+
+## Largest file tested
+
+5 GiB (5,368,709,120 bytes) of patterned plaintext, sealed and opened on
+disk under /workspace/octavo_n4_stream1_data (deleted after the checks).
+Disk had ~108 GiB free (of 125 GiB). Large files were not left behind;
+only the bench key remains in that directory.
+
+## 5 GiB speed and peak memory
+
+Machine: 8 CPUs, 15 GiB RAM, no swap. Load average at the start of the
+heavy run was 0.77, 1.34, 1.02. The dudect job in octavo_n4_ct002 was not
+visible as a running process. Timings used `os.wait4` (no GNU time on this
+box). Both formats used `-j 8 --chunk-size 65536`.
+
+| path            | elapsed | MB/s  | peak RSS |
+|-----------------|---------|-------|----------|
+| 0x22 seal       | 23.030s | 222.3 | 10.7 MiB |
+| 0x22 open       | 18.793s | 272.4 |  9.0 MiB |
+| SN4F/0x1C seal  | 13.105s | 390.7 | 11.0 MiB |
+| SN4F/0x1C open  | 12.773s | 400.8 | 11.5 MiB |
+
+Peak RSS around 9–11 MiB for a 5 GiB file is the evidence that 0x22 now
+streams with bounded memory (a few segments × threads, plus the tag list).
+On this run the default SN4F path was faster; 0x22 open also rereads the
+blob (final-tag pass, then decrypt). These numbers include disk I/O and
+page cache, and SN4F ran after 0x22, so they should not be read as a
+pure-CPU comparison.
+
+## Tamper results (5 GiB streamed 0x22 blob)
+
+All of the following were rejected (exit 1). No output file was left, and
+0 bytes of plaintext were released:
+
+- flip a header byte
+- flip a ciphertext byte in an early segment
+- flip the last byte of the final tag
+- truncate 1 byte
+- extend by 1 byte
+- swap the first two segment records (reorder)
+
+After those mutations were restored, the same 5 GiB blob opened and
+matched the original plaintext. Unit tests also reject header/tag/ct
+edits, truncation, extension and reorder on smaller streamed blobs, and
+confirm a failed open using a private temp does not publish a dest file.
+
+## Tests (RUSTFLAGS=-D warnings; rustc 1.100.0)
+
+All passed, zero rustc warnings, debug and release builds of the rust
+crate and of n3file.
+
+- rust default: 131 lib tests + 6 integration (n4_attack_regress) + 1 doctest
+- rust --features lab: 133 lib tests + 6 integration + 1 doctest
+- n3file cargo tests: 8 format + 11 seg22
+- n3file cli_test.sh: 93 passed, 0 failed
+
+Four new rust streaming tests and four new n3file 0x22 tests (identity
+across size codes, official KATs, no leftover output file, reorder).
+
+## Docs
+
+FORMAT.md, README.md, docs/AEAD_ARGUMENT.md, and `n3file seal --help` no
+longer describe the 0x22 n3file path as in-memory with a 1 GiB cap. The
+in-memory crate API still has that cap; the streaming path and its bound
+are documented instead.
+
+## Notes
+
+- Frozen snapshots and older work folders (including combined1, review1,
+  speed1, music1, fix1, ct002, octavo_n4_001) were not modified.
+- Debug `cargo test` of this crate can overflow the default 8 MiB thread
+  stack (pre-existing, large cipher frames). Official checks, as in
+  combined1, are `cargo test --release`. `cargo build` debug succeeds
+  with `-D warnings` on rustc 1.100.0.

@@ -1,0 +1,76 @@
+Octavo N4 app-ready verification
+Tree: /workspace/octavo_n4_polish1
+Finished: 2026-11-29 14:07:34 EST
+rustc: rustc 1.100.0 (0ef1bc386 2026-11-09)
+
+Builds: rust debug (lib only), cli debug, rust release, rust lab n4speedcheck, cli release.
+RUSTFLAGS=-D warnings; no warning: lines in build logs.
+
+----- rust default tests -----
+running 131 tests
+test result: ok. 131 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.38s
+running 6 tests
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+----- rust lab tests -----
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 6 tests
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+----- cli cargo tests -----
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 8 tests
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+running 11 tests
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+----- cli_test.sh -----
+cli_test: 93 passed, 0 failed
+cli_test: 93 passed, 0 failed
+
+----- music -----
+harmony  A#4x4 D4x4 A4x4 C4x4 D#4x4 G4x4 F4x4 A4x4 A#4x4 D4x4 A#4x4 D4x4 D#4x4 G4x4 A#4x4 D4x4
+style    ultima 77 bpm, G Dorian (i VI iv i, coda iv-i)
+castle: 144 bpm, C major (I IV I V, cadence IV-I)
+melody   E4 C4- B3 C4- G4 D4 C4- D4 C4 A4- C4- E4- C4 B4 C4- E4 C4 G4- D4- B3 D4 B4- E4 C4- B3 G4 B4 G4- C4- A3 C4 D4 A4 C4- E4 C4- B3 G4 B4 G4- E4- D4- E4 B4 D4 E4 C4- D4 E4 C4- A4 C4 G4- E4- C4- A3 C4
+bass     C2 G3 C2 G3 C2 G3 C2 G3 F2 C3 F2 C3 F2 C3 F2 C3 C2 G3 C2 G3 C2 G3 C2 G3 G2 D3 G2 D3 G2 D3 G2 D3 C2 E3 C2 E3 C2 E3 C2 E3 F2 A2 F2 A2 F2 A2 F2 A2 C2 E3 C2 E3 C2 E3 C2 E3 G2 B2 G2 B2 G2 B2 G2 B2 F2 A2 F2 A2 F2 A2 F2 A2 C2 G3 C2 G3 C2 G3 C2 G3
+harmony  E5 G4 E5 G4 C5 A4 C5 C5 E5 G4 G4 G4 D5 D5 D5 D5 G4 G4 G4 E5 C5 C5 A4 C5 G4 E5 G4 E5 B4 D5 B4 D5 C5 A4 C5 C5 E5 G4 G4 E5
+style    castle 144 bpm, C major (I IV I V, cadence IV-I)
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+----- python reference -----
+test_octavo_n4.py — slow Python reference only
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+passed 42, failed 0, 1.3s
+OK
+
+----- identity -----
+n4speedcheck keys=24 msgs=16 checked=7684 mismatches=0
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

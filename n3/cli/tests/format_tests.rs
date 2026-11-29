@@ -1,6 +1,6 @@
-//! SN3F v1 container tests: roundtrips, thread-count byte identity, tamper rejection.
-use octavo_n3_draft3::aead::Aead;
-use octavo_n3_file::format::{self, FileError, FILE_HEADER_LEN};
+//! SN4F v1 container tests: roundtrips, thread-count byte identity, tamper rejection, N3-era refusal.
+use octavo_n4::aead::Aead;
+use octavo_n4_file::format::{self, FileError, FILE_HEADER_LEN};
 
 const TAG: usize = 32;
 
@@ -195,4 +195,50 @@ fn exact_multiple_has_no_empty_tail_and_truncation_at_boundary_fails() {
     assert_eq!(ct.len(), FILE_HEADER_LEN + 3 * (TAG + cs));
     // cutting at the chunk-2 boundary leaves a well-formed-looking 2-chunk file: must fail
     assert!(matches!(open(&a, &ct[..FILE_HEADER_LEN + 2 * (TAG + cs)], b"", 1), Err(FileError::Auth(1))));
+}
+
+
+/// M1 regression: a sealed file must start with SN4F/ and open back to the same bytes.
+/// (The bug was reconstructing chunks with SN3C/ while the crate seals SN4C/, so open failed.)
+#[test]
+fn n4_file_magic_and_roundtrip() {
+    let a = aead(0);
+    let pt = data(200_000);
+    let ct = seal(&a, &pt, 1024, b"ad", 2);
+    assert_eq!(&ct[..5], b"SN4F/", "sealed file must use the N4 container magic");
+    assert_eq!(&ct[..5], format::MAGIC.as_slice());
+    assert_ne!(&ct[..5], format::N3_MAGIC.as_slice());
+    assert_eq!(open(&a, &ct, b"ad", 2).unwrap(), pt);
+}
+
+/// M1 regression: an N3-era SN3F/ file is refused with a clear error, not an auth failure.
+#[test]
+fn n3_era_file_rejected_with_clear_error() {
+    let a = aead(0);
+    // A well-formed 26-byte N3 header (plus dummy record bytes) must fail at parse, not at auth.
+    let mut n3 = Vec::from(*format::N3_MAGIC);
+    n3.push(format::VERSION);
+    n3.extend_from_slice(&1024u32.to_le_bytes());
+    n3.extend_from_slice(&[0u8; 16]);
+    assert_eq!(n3.len(), FILE_HEADER_LEN);
+    n3.extend_from_slice(&[0u8; 32 + 8]); // fake tag+ct so this is not a "short header" error
+    let err = open(&a, &n3, b"ad", 1).unwrap_err();
+    match err {
+        FileError::Format(ref s) => {
+            assert!(s.contains("this is an N3 (SN3F/) file"), "got: {s}");
+            assert!(s.contains("N4 (SN4F/)"), "got: {s}");
+        }
+        other => panic!("expected Format error, got {other}"),
+    }
+    // Display must mention the N3 file, not report it as a failed authentication.
+    let shown = format!("{err}");
+    assert!(shown.contains("this is an N3 (SN3F/) file"), "display: {shown}");
+    assert!(!shown.to_lowercase().contains("authentication failed"), "display: {shown}");
+    // A totally unknown magic still says bad magic (expected SN4F/)
+    let mut bad = n3.clone();
+    bad[..5].copy_from_slice(b"XXXX/");
+    match open(&a, &bad, b"ad", 1).unwrap_err() {
+        FileError::Format(s) => assert!(s.contains("bad magic (expected \"SN4F/\")"), "got: {s}"),
+        other => panic!("expected Format error, got {other}"),
+    }
 }

@@ -17,7 +17,7 @@
 
 #![deny(unused_must_use)]
 
-use octavo_n3_draft3::{gfni_available, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
+use octavo_n4::{gfni_available, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
 use std::env;
 use std::fs;
 use std::hint::black_box;
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 const POOL: usize = 16;
 const WARMUP: usize = 2048;
 fn backend_label() -> &'static str {
-    octavo_n3_draft3::Backend::detect().name()
+    octavo_n4::Backend::detect().name()
 }
 
 // --------------------------- RNG (xoshiro256**) ---------------------------

@@ -3,7 +3,7 @@
 //!   fixed  : two fixed seeds (class 0 vs class 1)
 //!   random : one fixed seed (class 0) vs a fresh random seed (class 1)
 //! |t| > 4.5 = evidence of a leak. Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
-use octavo_n3_draft3::{Backend, Cipher, NONCE_LEN, SEED_LEN};
+use octavo_n4::{Backend, Cipher, NONCE_LEN, SEED_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 

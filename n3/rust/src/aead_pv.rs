@@ -1,9 +1,9 @@
-//! EXPERIMENTAL SN3C/ AEAD, lab format 0x1E: "N3-POLYVAL-SIV". A nonce-misuse-resistant
+//! EXPERIMENTAL SN4C/ AEAD, format 0x1E: "N3-POLYVAL-SIV". A nonce-misuse-resistant
 //! SIV mode over the 1024-bit N3 block cipher whose tag comes from POLYVAL (RFC 8452) instead
 //! of a full-cipher PMAC pass. Homemade composition, Attacked once (see /workspace/attacks_n3_polyval1/REPORT.md); this revision binds the nonce into each CTR block and closes the zeroization gaps from that report. Still homemade, not for real secrets. For real
 //! secrets use AES-GCM-SIV, age, or libsodium.
 //!
-//! The 0x1C AEAD (`crate::aead`) and SN3F are unchanged; this is a separate lab mode.
+//! The 0x1C AEAD (`crate::aead`) and SN4F are unchanged; this is a separate mode. Historical KDF labels (SN3C/PV-*, SN3V/*) are unchanged.
 //!
 //! Construction (mirrors RFC 8452 AES-GCM-SIV, adapted to a 128-byte block):
 //! * Master keys: from the 128-byte seed, three 128-byte subkeys via the same SHA-256-expand
@@ -24,7 +24,7 @@
 //!   tag(32) || "SN3V/CTR" || nonce(16) || 0^64 || u64le(i)  (nonce at bytes 40..56, counter at 120..128).
 //!   Keystream XOR message, no padding. Threaded like 0x1C (whole batches). Binding the nonce means a
 //!   tag collision across different nonces no longer reuses the keystream (the 0x1D lab cut did).
-//! * Blob: "SN3C/" || 0x1E || nonce(16) || tag(32) || ciphertext. Overhead 54 bytes.
+//! * Blob: "SN4C/" || 0x1E || nonce(16) || tag(32) || ciphertext. Overhead 54 bytes.
 //!   0x1D was an unreleased first lab cut and is rejected as BadFormat, as is 0x1C.
 //! * Open: strict parse, CTR-decrypt, recompute POLYVAL and the tag, constant-time compare, wipe
 //!   plaintext and return only `AuthFailed` on mismatch.
@@ -77,7 +77,7 @@ fn kdf(seed: &[u8; SEED_LEN], label: u8) -> [u8; SEED_LEN] {
     out
 }
 
-fn wipe(b: &mut [u8]) {
+pub(crate) fn wipe(b: &mut [u8]) {
     for x in b.iter_mut() {
         unsafe { core::ptr::write_volatile(x, 0) };
     }
@@ -286,7 +286,7 @@ impl AeadPv {
     /// frame and overwrites `tag_of_inner`'s whole frame, where the polyval crate
     /// (inlined into the inner function) can leave copies of H and S.
     #[inline(never)]
-    fn tag_of(&self, ad: &[u8], nonce: &[u8; AEAD_NONCE_LEN], msg: &[u8]) -> [u8; TAG_LEN] {
+    pub(crate) fn tag_of(&self, ad: &[u8], nonce: &[u8; AEAD_NONCE_LEN], msg: &[u8]) -> [u8; TAG_LEN] {
         let tag = self.tag_of_inner(ad, nonce, msg);
         scrub_stack();
         tag
@@ -336,7 +336,7 @@ impl AeadPv {
         });
     }
 
-    fn ctr_xor_from(&self, nonce: &[u8; AEAD_NONCE_LEN], tag: &[u8; TAG_LEN], data: &mut [u8], first: u64) {
+    pub(crate) fn ctr_xor_from(&self, nonce: &[u8; AEAD_NONCE_LEN], tag: &[u8; TAG_LEN], data: &mut [u8], first: u64) {
         let mut base = [0u8; BLOCK_LEN];
         base[..TAG_LEN].copy_from_slice(tag);
         base[TAG_LEN..TAG_LEN + 8].copy_from_slice(CTR_DOMAIN);
@@ -436,5 +436,12 @@ impl AeadPv {
         b[TAG_LEN + 8..TAG_LEN + 8 + AEAD_NONCE_LEN].copy_from_slice(nonce);
         b[BLOCK_LEN - 8..].copy_from_slice(&i.to_le_bytes());
         b
+    }
+}
+
+/// Lab hook for `aead_seg`: raw CTR-cipher block batch (same key as the 0x1E CTR layer).
+impl AeadPv {
+    pub(crate) fn enc_blocks(&self, blocks: &mut [[u8; BLOCK_LEN]]) {
+        self.enc.encrypt_blocks(blocks)
     }
 }

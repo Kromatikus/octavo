@@ -1,28 +1,83 @@
-# octavo_n3_004 — frozen N3 lab snapshot
+# octavo_n4_002 — polished N4 freeze
 
-Frozen 2026-11-23, 4:47 PM ET, from /workspace/octavo_n3_fix3. Rust and lab build output (`target/`) excluded (rebuildable). Do not modify. New work goes in a new folder.
+**Date:** Sunday, November 29, 2026, 2:09 PM ET (America/New_York)  
+**Path:** `/workspace/octavo_n4_002`  
+**Source:** `/workspace/octavo_n4_polish1`, itself a copy of `/workspace/octavo_n4_stream1`
+(combined N4 plus streaming 0x22). Frozen `/workspace/octavo_n4_001` and older
+work folders were not modified. Local box only: no git push, no posting, no
+CloudAgent.
 
-Lineage: octavo_n3_003 (format 0x1A, block function only) → fix1 (8-stroke bow, corrected trail bound, no 1-round impossible differential) → fix2 (N3-PMAC-SIV authenticated mode) → fix3 (faster constant-time key setup) → this freeze.
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-Round: `rk ; S ; chord ; bridges ; triplets ; bow ; S_mid ; cross ; S2`, then a final whitening XOR. 16 rounds, 128-byte block, field GF(2^8)/0x1F5. Prefix SN3C/.
+## What this freeze contains
 
-Formats: block cipher SN3C/ **0x1B**; authenticated blobs SN3C/ **0x1C** (N3-PMAC-SIV, 54-byte overhead). The old fix1 0x1B CMAC-S2V mode is not in this tree; open those with /workspace/octavo_n3_fix1.
+The cipher's block and AEAD outputs are byte-identical to `octavo_n4_001`.
+This snapshot adds user-facing polish and the streaming 0x22 path:
 
-What changed since octavo_n3_003:
-- **fix1:** 8-stroke bow with full two-way diffusion; the 1-round impossible differential is gone. Trail bound corrected to 18 S-boxes in one standalone round, 35 over two rounds, 17 per round in a long chain (~2^-100 per round in that model).
-- **fix2:** parallel PMAC-style tag (N3-PMAC-SIV) is the only authenticated mode here.
-- **fix3:** key setup fills the same keyed SM4-affine S-box tables from the closed form instead of a 256×256 constant-time scan, and caches a few key-independent tables. Setup is still constant-time. Ciphertexts are bit-identical to fix2.
+- M1 fix (N3-era SN3F/ / SN3C/ refused with a clear format error), already
+  in the 001 line and kept
+- Review fixes (SM d=0 checks, n3file/octavo-n4 `--format 0x22`, MDS /
+  invariant / super-box probes, AEAD argument, 0x22 KATs)
+- Speed wins: leaner chord multiplies and idle-lane overlap
+  (AVX-512 128-block +11.1%, AEAD T1 +4.0%, portable AEAD T1 +10.8% versus
+  `octavo_n4_001`, measured in `octavo_n4_combined1`)
+- Streaming 0x22 in the CLI: no 1 GiB cap, all-or-nothing open, byte-identical
+  to the in-memory sealer; 5 GiB checks in `octavo_n4_stream1`
+- Music tool accepts N4 blobs (SN4C/ 0x1C / 0x1E / 0x22 and SN4F/)
+- Single CLI `octavo-n4` (`n3file` is a compatibility alias), with
+  keygen, check-key, seal, open, policy, and music
+- Docs in one place: `SPEC.md`, `README.md`, `SECURITY.md`, `LINER_NOTES.md`,
+  `ATTACKS.md`; older lab reports in `docs/history/`
+- Slow Python block reference `python/octavo_n4.py` plus `test_octavo_n4.py`
+- Packaging: `LICENSE` (MIT), `pyproject.toml`, `tools/verify.sh`,
+  `appready_verification/`
+- Lab / bench / probe binaries gated behind the rust crate's `lab` feature;
+  the default rust build is the library only
 
-Not interchangeable with octavo_n3_003: 003 used block format 0x1A and had no 0x1C AEAD. A 004 block ciphertext or 0x1C blob will not open as 003, and a 003 blob will not open here. Also not interchangeable with octavo_n3_001 (SN3/, 0x16/0x17/0x19) or with fix1's 0x1B authenticated blobs.
+KDF labels and wire constants that still say `SN3` (for example
+`SN3F/nonce`, `SN3C/AEAD-MAC`, `SEG3-KDF`) were left unchanged so outputs
+stay identical.
 
-Backends: auto-selects the fastest supported path — avx512gfni, then avx2gfni, then avx2, then portable. Override with OCTAVO_N3_BACKEND=avx512gfni|avx2gfni|avx2|portable|table (`table` is a non-constant-time reference and is never auto-selected). `Cipher::with_backend` / `Cipher::backend` also available.
+## Identity
 
-Evidence: a clean `~/.cargo/bin/cargo test --offline --release --lib` (rustc 1.100; system cargo 1.85 cannot build AVX-512) from a scratch copy at /workspace/octavo_n3_004_verify: **39 passed**. Includes known-answer vectors, all five backends, the AEAD suite, and a check that the fix3 S-box tables match the old scan. Log: `results/freeze004/cargo_test.txt`.
+`n4speedcheck 24 16`: 7,684 checks, 0 mismatches (all supported backends
+versus the constant-time reference, batches of 3/64/128, decrypt
+round-trip, plus a 200-block+ 0x1C AEAD seal). Official KATs, including
+`vectors/aead_pvseg22_kats.txt`, match. Streaming 0x22 seal output matches
+the in-memory sealer (CLI cargo tests).
 
-Speeds from fix3 on this box (America/New_York, 4:44 PM ET, taskset core 2): key setup about 0.59 ms on AVX-512 (about 0.90 ms on AVX2 and portable). `n3aead` 1 KiB seal about 2.6 ms; 1 MiB seal about 63 MiB/s (key setup included in each CLI run). Earlier in-process AVX-512 figures for this design were about 0.60 µs/block in a batch of 64.
+## Tests (rustc 1.100.0, RUSTFLAGS=-D warnings, zero build warnings)
 
-Caveats: AVX2 paths were only forced on this AVX-512 box, not run on real AVX2-only chips. ARM portable build compiled, not run. No SSSE3 / pre-AVX2 path (those CPUs get portable). The trail bound is a simplified model; there is no proof against related-key attacks, and nobody outside has reviewed this. Not in the repo.
+Recorded in `appready_verification/` on this source tree, 2:03–2:07 PM ET:
 
-File hashes: SHA256SUMS.
+- rust default: 131 lib + 6 integration (`n4_attack_regress`) + 1 doctest
+- rust `--features lab`: 133 lib + 6 integration + 1 doctest
+- CLI cargo tests: 8 format + 11 seg22
+- `cli_test.sh`: 93 passed on `n3file` and 93 passed on `octavo-n4`
+- music: 30,634 checks; N4 vector 0 is
+  `E5 G4 E5 G4- C4 G5 G5 D4- E4 A5- E5- A5- E5 A5 E5 E5-`
+- Python reference: 42 checks, 0 failed (block KATs + 0x1C AEAD reference)
+
+## Speeds (from earlier labs; not re-benchmarked at freeze time)
+
+From `octavo_n4_combined1` versus frozen `octavo_n4_001`, paired medians:
+
+- AVX-512, 128-block encrypt: 239.00 → 265.44 MB/s (**+11.1%**)
+- AVX-512 AEAD, 4 MiB, one thread: 111.31 → 115.73 MB/s (**+4.0%**)
+- portable AEAD, 4 MiB, one thread: 0.94 → 1.04 MB/s (**+10.8%**)
+
+From `octavo_n4_stream1`, 5 GiB patterned file, `-j 8 --chunk-size 65536`
+(includes disk I/O; peak RSS about 9–11 MiB):
+
+- 0x22 seal 222.3 MB/s (10.7 MiB RSS); open 272.4 MB/s (9.0 MiB)
+- SN4F / 0x1C seal 390.7 MB/s (11.0 MiB); open 400.8 MB/s (11.5 MiB)
+
+## Timing check (from `octavo_n4_ct002`, cipher unchanged)
+
+dudect on an idle machine, 20 s per target, flag if uncropped |t| > 4.5.
+Maximum uncropped |t| on the constant-time targets was **1.585** (portable
+decrypt). All under 4.5. The leaky control flagged as expected.
+
+## Honest line
 
 Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

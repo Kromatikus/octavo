@@ -6,7 +6,7 @@
 //! usage: n3aead seal <seed_hex(256)> <nonce_hex(32)> <ad_hex|-> < plaintext > blob
 //!        n3aead open <seed_hex(256)> <ad_hex|-> < blob > plaintext
 //! Errors go to stderr with exit code 2 (bad args) or 1 (rejected blob). No panics on input.
-use octavo_n3_draft3::aead::Aead;
+use octavo_n4::aead::Aead;
 use std::io::{Read, Write};
 
 fn hex(s: &str) -> Result<Vec<u8>, String> {

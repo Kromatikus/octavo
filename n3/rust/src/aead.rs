@@ -1,4 +1,4 @@
-//! SN3C/ AEAD (fix2): a nonce-misuse-resistant, SIV-style mode over the 1024-bit
+//! SN4C/ AEAD, format 0x1C (N4-PMAC-SIV): a nonce-misuse-resistant, SIV-style mode over the 1024-bit
 //! (128-byte) N3 block cipher, with a PMAC-style parallel tag. Homemade; for real secrets
 //! use AES-GCM-SIV, age, or libsodium.
 //!
@@ -30,7 +30,7 @@
 //! * Encryption: CTR with E_enc, already on the batch-64 path; counter block i =
 //!   tag(32) || "SN3C/CTR" || zeros || u64le(i) at bytes 120..128. Keystream XOR
 //!   message; no padding.
-//! * Blob: "SN3C/" (5) || 0x1C (1) || nonce (16) || tag (32) || ciphertext (len = msg len).
+//! * Blob: "SN4C/" (5) || 0x1C (1) || nonce (16) || tag (32) || ciphertext (len = msg len).
 //!   Overhead is 54 bytes, same as fix1. Open: strict parse (0x1B is rejected as BadFormat),
 //!   CTR-decrypt, recompute the tag, constant-time compare of the 32-byte tag; on failure
 //!   the plaintext buffer is wiped and only `AuthFailed` is returned.
@@ -46,7 +46,7 @@ use zeroize::Zeroize;
 pub const AEAD_FORMAT: u8 = 0x1C;
 pub const TAG_LEN: usize = 32;
 pub const AEAD_NONCE_LEN: usize = 16;
-pub const HEADER_LEN: usize = 6; // "SN3C/" || format byte
+pub const HEADER_LEN: usize = 6; // "SN4C/" || format byte
 pub const OVERHEAD: usize = HEADER_LEN + AEAD_NONCE_LEN + TAG_LEN; // 54
 /// Largest accepted message / ciphertext (1 GiB). Longer blobs are rejected as `TooLong`.
 pub const MAX_MSG_LEN: usize = 1 << 30;
@@ -63,12 +63,17 @@ pub enum AeadError {
     TooShort,
     /// Ciphertext longer than MAX_MSG_LEN.
     TooLong,
-    /// First five bytes are not "SN3C/".
+    /// First five bytes are not "SN4C/".
     BadPrefix,
-    /// Format byte is not 0x1C.
+    /// Format byte is not the expected AEAD format (0x1C, or 0x22 on the segmented path).
     BadFormat,
     /// Tag mismatch (tampering, wrong key, wrong AD, truncation inside the ciphertext).
     AuthFailed,
+    /// The OS random number generator failed (random-nonce seal only).
+    Entropy,
+    /// Internal failure (for example a panic in a verify/decrypt worker).
+    /// Not a tag mismatch. Buffers are wiped and nothing is released as committed.
+    Internal,
 }
 
 impl core::fmt::Display for AeadError {
@@ -76,9 +81,11 @@ impl core::fmt::Display for AeadError {
         let s = match self {
             AeadError::TooShort => "blob too short",
             AeadError::TooLong => "blob too long",
-            AeadError::BadPrefix => "bad prefix (expected SN3C/)",
+            AeadError::BadPrefix => "bad prefix (expected SN4C/)",
             AeadError::BadFormat => "unsupported format byte",
             AeadError::AuthFailed => "authentication failed",
+            AeadError::Entropy => "entropy source failed",
+            AeadError::Internal => "internal error",
         };
         f.write_str(s)
     }

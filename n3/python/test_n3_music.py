@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for n3_music.py. Display-only: these do not touch the N3 cipher or vectors.
+"""Tests for n3_music.py. Display-only: these do not touch the N3/N4 cipher or vectors.
 
 Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 """
@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 N3_ROOT = HERE.parent
 REPO = N3_ROOT.parent
 VECTORS = N3_ROOT / "vectors" / "aead_fix2_vectors.txt"
+N4_VECTORS = N3_ROOT / "vectors" / "aead_n4mix_vectors.txt"
 
 # Published melody for the first 0x1C vector. Must stay unchanged.
 VECTOR0_NOTES = "E4 E4 A5 D5- D4 D4 G4- E4- D4 E5 D4- A4- D5 E4 E4 A4-"
@@ -24,9 +25,14 @@ sys.path.insert(0, str(HERE))
 import n3_music  # noqa: E402
 
 
+CHECKS = 0
+
+
 def expect(cond, msg):
+    global CHECKS
     if not cond:
         raise AssertionError(msg)
+    CHECKS += 1
 
 
 def load_blobs():
@@ -40,6 +46,144 @@ def load_blobs():
             continue
         blobs.append(bytes.fromhex(parts[-1]))
     return blobs
+
+
+def load_n4_blobs():
+    blobs = []
+    for line in N4_VECTORS.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        blobs.append(bytes.fromhex(parts[-1]))
+    return blobs
+
+
+def make_n4_flat(fmt: int, msg: bytes = b"") -> bytes:
+    return b"SN4C/" + bytes([fmt]) + b"N" * 16 + b"T" * 32 + msg
+
+
+def make_n4_seg(size_code: int = 0) -> bytes:
+    # Shortest legal 0x22 blob: header 23 + one segment tag 32 + final tag 32.
+    return b"SN4C/" + bytes([0x22, size_code]) + b"N" * 16 + b"S" * 32 + b"F" * 32
+
+
+def make_sn4f(chunk_size: int = 128, ct: bytes = b"hello n4", nonce: bytes = b"\x00" * 16, tag: bytes = b"\x11" * 32) -> bytes:
+    header = b"SN4F/" + bytes([0x01]) + chunk_size.to_bytes(4, "little") + nonce
+    return header + tag + ct
+
+
+def must_reject(blob: bytes, *needles: str, label: str = "") -> None:
+    try:
+        n3_music.parse_blob(blob)
+        raise AssertionError(f"{label or blob[:8]!r} should have been rejected")
+    except ValueError as e:
+        msg = str(e).lower()
+        expect(
+            any(n.lower() in msg for n in needles),
+            f"{label or 'reject'}: unexpected error {e!r}, wanted one of {needles}",
+        )
+
+
+def test_n4():
+    n4_blobs = load_n4_blobs()
+    expect(len(n4_blobs) >= 2, "need at least two published N4 0x1C vectors")
+    a, b = n4_blobs[0], n4_blobs[1]
+    expect(a.startswith(b"SN4C/") and a[5] == 0x1C, "N4 vector 0 is not SN4C/ 0x1C")
+    expect(b.startswith(b"SN4C/") and b[5] == 0x1C, "N4 vector 1 is not SN4C/ 0x1C")
+    expect(len(a) >= 54 and len(b) >= 54, "N4 vectors shorter than 54-byte overhead")
+    expect(a != b, "first two N4 vectors should differ")
+
+    out = n3_music.render(a)
+    wav, mid, sid = out["wav"], out["midi"], out["sid"]
+    expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"N4 WAV header: {wav[:16]!r}")
+    expect(len(wav) > 44, "N4 WAV is too short")
+    expect(mid[:4] == b"MThd", f"N4 MIDI header: {mid[:16]!r}")
+    expect(len(mid) > 14, "N4 MIDI is too short")
+    expect(sid[:4] == b"PSID", f"N4 SID header: {sid[:16]!r}")
+    expect(int.from_bytes(sid[4:6], "big") == 2, "N4 SID version should be 2")
+
+    again = n3_music.render(a)
+    expect(again["wav"] == wav, "N4 WAV is not deterministic")
+    expect(again["midi"] == mid, "N4 MIDI is not deterministic")
+    expect(again["sid"] == sid, "N4 SID is not deterministic")
+    expect(again["notes"] == out["notes"], "N4 notes are not deterministic")
+    expect(again["voices"] == out["voices"], "N4 voices are not deterministic")
+
+    other = n3_music.render(b)
+    expect(other["wav"] != wav, "different N4 blobs produced the same WAV")
+    expect(other["midi"] != mid, "different N4 blobs produced the same MIDI")
+    expect(other["sid"] != sid, "different N4 blobs produced the same SID")
+    expect(other["notes"] != out["notes"] or other["voices"] != out["voices"],
+           "different N4 blobs produced the same arrangement")
+
+    expect(n3_music.notes_text(out["arrangement"].tune) == out["notes"],
+           "N4 arrangement melody diverged from notes text")
+    expect(
+        n3_music.notes_text(n3_music.tune_from_blob(a)) == out["notes"],
+        "N4 tune_from_blob diverged from render notes",
+    )
+
+    # 0x1E and 0x22 (layout-valid) and an SN4F v1 file must be accepted.
+    flat_1e = make_n4_flat(0x1E, b"pv")
+    seg = make_n4_seg(0)
+    sn4f = make_sn4f()
+    for label, blob in (("0x1E", flat_1e), ("0x22", seg), ("SN4F", sn4f)):
+        parsed = n3_music.parse_blob(blob)
+        expect(parsed == blob, f"{label} parse should return the bytes unchanged")
+        rendered = n3_music.render(blob)
+        expect(rendered["wav"][:4] == b"RIFF", f"{label} WAV header")
+        expect(rendered["midi"][:4] == b"MThd", f"{label} MIDI header")
+        expect(rendered["sid"][:4] == b"PSID", f"{label} SID header")
+        twice = n3_music.render(blob)
+        expect(twice["wav"] == rendered["wav"], f"{label} WAV not deterministic")
+        expect(twice["midi"] == rendered["midi"], f"{label} MIDI not deterministic")
+        expect(twice["sid"] == rendered["sid"], f"{label} SID not deterministic")
+
+    # Size codes 1..3 are also legal for 0x22.
+    for code in (1, 2, 3):
+        n3_music.parse_blob(make_n4_seg(code))
+        expect(True, f"0x22 size_code {code} accepted")
+
+    # Empty SN4F (header + 32-byte tag) and a full-chunk record are legal.
+    empty = make_sn4f(ct=b"")
+    expect(len(empty) == 58, "empty SN4F should be 58 bytes")
+    n3_music.parse_blob(empty)
+    full = make_sn4f(chunk_size=128, ct=b"\x00" * 128)
+    n3_music.parse_blob(full)
+    expect(True, "empty and full-chunk SN4F accepted")
+
+    # Rejections: bad prefix, unknown N4 format (including schedule byte 0x24),
+    # N3 SN3F/ files, short blobs, bad SN4F fields, bad 0x22 size_code.
+    must_reject(b"SN2" + b"\x00" * 60, "SN3C/", "SN4C/", "SN4F/", label="N2-like prefix")
+    must_reject(make_n4_flat(0x24), "0x24", "0x1c", "0x1e", "0x22", label="schedule byte 0x24")
+    must_reject(b"SN3F/" + b"\x00" * 60, "SN3F/", label="N3 SN3F file")
+    must_reject(b"SN4C/" + bytes([0x1C]) + b"\x00" * 40, "too short", label="short 0x1C")
+    must_reject(b"SN4C/" + bytes([0x1E]) + b"\x00" * 40, "too short", label="short 0x1E")
+    must_reject(b"SN4C/" + bytes([0x22, 0]) + b"\x00" * 40, "too short", "0x22", label="short 0x22")
+    must_reject(make_n4_seg(4), "size_code", label="0x22 size_code 4")
+    must_reject(b"SN4F/" + b"\x00" * 20, "too short", label="short SN4F")
+    bad_ver = b"SN4F/" + bytes([0x02]) + (128).to_bytes(4, "little") + b"\x00" * 16 + b"\x11" * 32
+    must_reject(bad_ver, "version", label="SN4F version 2")
+    bad_chunk = b"SN4F/" + bytes([0x01]) + (100).to_bytes(4, "little") + b"\x00" * 16 + b"\x11" * 32
+    must_reject(bad_chunk, "chunk size", label="SN4F chunk 100")
+    # Length not a valid record sequence (header + 31 leftover bytes after a full record).
+    jagged = make_sn4f(chunk_size=128, ct=b"\x00" * 128) + b"\x00" * 31
+    must_reject(jagged, "length", "chunk", label="SN4F jagged tail")
+
+    # Music stays a one-way hash of the sealed blob: no key/seed import, and a
+    # 1-bit tweak of an N4 blob changes the tune.
+    expect("octavo_n4" not in sys.modules, "n3_music imported the N4 cipher")
+    expect("octavo_n3" not in sys.modules, "n3_music imported the N3 cipher")
+    tweaked = bytearray(a)
+    tweaked[-1] ^= 1
+    expect(
+        n3_music.notes_text(n3_music.tune_from_blob(bytes(tweaked))) != out["notes"],
+        "tweaking a sealed N4 blob left the tune unchanged",
+    )
+    return out
 
 
 def wav_peak(wav: bytes) -> int:
@@ -459,8 +603,12 @@ def main() -> int:
     except ValueError as e:
         expect("style" in str(e).lower() or "earworm" in str(e).lower(), f"unexpected style error: {e}")
 
+    n4_out = test_n4()
+
     print("PASS  N3 music headers, 3 voices, determinism, golden earworm, ultima, and castle style")
+    print(f"checks: {CHECKS}")
     print(f"notes (vector 0): {out['notes']}")
+    print(f"N4 notes (vector 0): {n4_out['notes']}")
     print(out["voices"])
     print(f"WAV {len(wav)} peak {peak}  MIDI {len(mid)}  SID {len(sid)}")
     print(f"ultima: {u['bpm']} bpm, {u['mode']}")

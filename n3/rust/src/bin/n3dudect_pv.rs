@@ -4,9 +4,9 @@
 //! Class 0 = fixed message; class 1 = random message of the same length.
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
-use octavo_n3_draft3::aead::Aead;
-use octavo_n3_draft3::aead_pv::AeadPv;
-use octavo_n3_draft3::{Backend, SEED_LEN};
+use octavo_n4::aead::Aead;
+use octavo_n4::aead_pv::AeadPv;
+use octavo_n4::{Backend, SEED_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -92,10 +92,10 @@ fn main() {
     let is_pv = variant == "1d" || variant == "1e";
     struct Dyn<'a> { old: &'a Aead, pv: &'a AeadPv, is_pv: bool }
     impl Dyn<'_> {
-        fn seal(&self, n: &[u8; 16], ad: &[u8], m: &[u8]) -> Result<Vec<u8>, octavo_n3_draft3::aead::AeadError> {
+        fn seal(&self, n: &[u8; 16], ad: &[u8], m: &[u8]) -> Result<Vec<u8>, octavo_n4::aead::AeadError> {
             if self.is_pv { self.pv.seal(n, ad, m) } else { self.old.seal(n, ad, m) }
         }
-        fn open(&self, ad: &[u8], b: &[u8]) -> Result<Vec<u8>, octavo_n3_draft3::aead::AeadError> {
+        fn open(&self, ad: &[u8], b: &[u8]) -> Result<Vec<u8>, octavo_n4::aead::AeadError> {
             if self.is_pv { self.pv.open(ad, b) } else { self.old.open(ad, b) }
         }
     }

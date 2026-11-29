@@ -1,8 +1,7 @@
-//! Octavo N3 block function with a constant-time key schedule (format 0x1B; fix1 8-stroke bow).
+//! Octavo N4 block cipher: 16-round 1024-bit staff cipher with a constant-time
+//! key schedule (sponge prefix SN4C/, format byte 0x24; 8-stroke bow; tie mix
+//! after S2).
 //!
-//! Same 16-round block function as draft-3 (S_mid after the bow). The key
-//! schedule no longer uses rejection sampling; ciphertexts differ from draft-3.
-//! Lab draft, not live N2.
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
 use sha2::{Digest, Sha256};
@@ -11,6 +10,7 @@ use zeroize::Zeroize;
 mod affine;
 mod gf;
 mod sbox_aff;
+mod sbox_ct;
 mod iso;
 #[cfg(target_arch = "x86_64")]
 mod gfni;
@@ -19,6 +19,10 @@ mod benes_soft;
 mod fallback;
 pub mod aead;
 pub mod aead_pv;
+pub mod aead_seg;
+pub mod aead_pvseg;
+#[cfg(feature = "lab")]
+pub mod aead_pvseg21;
 
 #[cfg(target_arch = "x86_64")]
 use crate::gfni::GfniKey;
@@ -33,10 +37,10 @@ pub const NONCE_LEN: usize = 16;
 pub const SEED_LEN: usize = 128;
 pub const FIELD_POLY: u16 = 0x1F5;
 /// Domain-separation prefix for the constant-time key schedule.
-pub const SPONGE_PREFIX: &[u8] = b"SN3C/";
+pub const SPONGE_PREFIX: &[u8] = b"SN4C/";
 /// Distinct format marker for this key schedule. Not interchangeable with
 /// draft-3's 0x16 / 0x17 / 0x19. Absorbed into the sponge after the prefix.
-pub const FORMAT_BYTE: u8 = 0x1B;
+pub const FORMAT_BYTE: u8 = 0x24;
 
 /// Volatile overwrite of secret bytes, then a compiler fence. Used by Drop wipes
 /// and AEAD helpers. Length is public.
@@ -82,13 +86,15 @@ pub enum Backend {
     Avx2,
     /// Portable u64 SWAR, constant time, any CPU.
     Portable,
-    /// Old lookup-table reference. NOT constant time; never auto-selected.
-    Table,
+    /// Scalar reference, one byte at a time. N4: constant time (no tables,
+    /// no secret-dependent branches or addresses). Slow; never auto-selected.
+    /// Was the N3 lookup-table path ("table" still parses to it).
+    Reference,
 }
 
 impl Backend {
     pub const ALL: [Backend; 5] =
-        [Backend::Avx512Gfni, Backend::Avx2Gfni, Backend::Avx2, Backend::Portable, Backend::Table];
+        [Backend::Avx512Gfni, Backend::Avx2Gfni, Backend::Avx2, Backend::Portable, Backend::Reference];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -96,7 +102,7 @@ impl Backend {
             Backend::Avx2Gfni => "avx2gfni",
             Backend::Avx2 => "avx2",
             Backend::Portable => "portable",
-            Backend::Table => "table",
+            Backend::Reference => "reference",
         }
     }
 
@@ -106,7 +112,7 @@ impl Backend {
             "avx2gfni" | "gfni256" | "avx2+gfni" => Some(Backend::Avx2Gfni),
             "avx2" | "avx2soft" => Some(Backend::Avx2),
             "portable" | "swar" | "scalar" => Some(Backend::Portable),
-            "table" | "reference" => Some(Backend::Table),
+            "table" | "reference" | "ref" => Some(Backend::Reference),
             _ => None,
         }
     }
@@ -125,7 +131,7 @@ impl Backend {
             Backend::Avx2 => std::is_x86_feature_detected!("avx2"),
             #[cfg(not(target_arch = "x86_64"))]
             Backend::Avx2Gfni | Backend::Avx2 => false,
-            Backend::Portable | Backend::Table => true,
+            Backend::Portable | Backend::Reference => true,
         }
     }
 
@@ -355,6 +361,20 @@ impl Field {
         self.invert_n(&v)
     }
 
+    /// `ct` is a public flag: true = constant-time gf::mul (N4 reference),
+    /// false = old Field.mul table (test / lab table reference only).
+    #[inline]
+    /// In a default (non-lab) build the table branch is not compiled at all.
+    fn mat_vec_sel(&self, rows: &[&[u8]], vec: &[u8], out: &mut [u8], ct: bool) {
+        #[cfg(any(test, feature = "lab"))]
+        if !ct {
+            return self.mat_vec(rows, vec, out);
+        }
+        let _ = ct;
+        mat_vec_ct(rows, vec, out)
+    }
+
+    #[cfg(any(test, feature = "lab"))]
     fn mat_vec(&self, rows: &[&[u8]], vec: &[u8], out: &mut [u8]) {
         for (i, row) in rows.iter().enumerate() {
             let mut acc = 0u8;
@@ -366,15 +386,6 @@ impl Field {
     }
 }
 
-fn bitmat_apply(rows: &[u8; 8], x: u8) -> u8 {
-    let mut out = 0u8;
-    for i in 0..8 {
-        if (rows[i] & x).count_ones() & 1 == 1 {
-            out |= 1 << i;
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 fn bitmat_invertible(rows: &[u8; 8]) -> bool {
@@ -398,27 +409,6 @@ fn bitmat_invertible(rows: &[u8; 8]) -> bool {
         rank += 1;
     }
     rank == 8
-}
-
-#[allow(dead_code)]
-fn keyed_sbox(a1: &[u8; 8], b1: u8, a2: &[u8; 8], b2: u8) -> ([u8; 256], [u8; 256]) {
-    let mut fwd = [0u8; 256];
-    let mut inv = [0u8; 256];
-    for x in 0..256 {
-        let inner = bitmat_apply(a1, x as u8) ^ b1;
-        let y = bitmat_apply(a2, SM4_SBOX[inner as usize]) ^ b2;
-        fwd[x] = y;
-        inv[y as usize] = x as u8;
-    }
-    fwd
-        .iter()
-        .copied()
-        .collect::<std::collections::HashSet<_>>()
-        .len()
-        .eq(&256)
-        .then_some(())
-        .expect("keyed S-box not bijective");
-    (fwd, inv)
 }
 
 struct Sponge {
@@ -503,12 +493,6 @@ impl Drop for Sponge {
 
 struct Round {
     rk: [u8; BLOCK_LEN],
-    s: [u8; 256],
-    si: [u8; 256],
-    s2: [u8; 256],
-    si2: [u8; 256],
-    sm: [u8; 256],
-    sim: [u8; 256],
     bridge: [u8; 64],
     ks: KeyedSbox,
     ks2: KeyedSbox,
@@ -532,12 +516,6 @@ impl Cipher {
     pub(crate) fn zeroize_secret(&mut self) {
         for r in &mut self.rounds {
             wipe_bytes(&mut r.rk);
-            wipe_bytes(&mut r.s);
-            wipe_bytes(&mut r.si);
-            wipe_bytes(&mut r.s2);
-            wipe_bytes(&mut r.si2);
-            wipe_bytes(&mut r.sm);
-            wipe_bytes(&mut r.sim);
             wipe_bytes(&mut r.bridge);
             wipe_val(&mut r.ks);
             wipe_val(&mut r.ks2);
@@ -574,34 +552,35 @@ impl Cipher {
             let a1 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let a2 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let b = sp.take_n::<2>();
-            let (s, si) = key_ct::keyed_sbox_ct(&a1, b[0], &a2, b[1]);
+            // N4: the keyed S-boxes are kept only in affine form (KeyedSbox) and
+            // evaluated in constant time. The forward tables below are built with
+            // public indices, used only for the N3 distinctness tweaks (same
+            // values as N3), and wiped before this iteration ends.
             let ks = KeyedSbox::new(&a1, b[0], &a2, b[1]);
+            let mut s = sbox_ct::fwd_table(&ks);
             let a3 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let a4 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let b34 = sp.take_n::<2>();
-            let (s2_raw, _) = key_ct::keyed_sbox_ct(&a3, b34[0], &a4, b34[1]);
+            let mut s2_raw = sbox_ct::fwd_table(&KeyedSbox::new(&a3, b34[0], &a4, b34[1]));
             let t2 = key_ct::ct_tables_equal(&s, &s2_raw);
             let b4 = b34[1] ^ t2;
-            let (s2, si2) = key_ct::keyed_sbox_ct(&a3, b34[0], &a4, b4);
             let ks2 = KeyedSbox::new(&a3, b34[0], &a4, b4);
+            let mut s2 = sbox_ct::fwd_table(&ks2);
             let a5 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let a6 = key_ct::gl2_from_bytes(&sp.take_n::<{ key_ct::GL2_LEN }>());
             let b56 = sp.take_n::<2>();
-            let (sm_raw, _) = key_ct::keyed_sbox_ct(&a5, b56[0], &a6, b56[1]);
+            let mut sm_raw = sbox_ct::fwd_table(&KeyedSbox::new(&a5, b56[0], &a6, b56[1]));
             let dmid = key_ct::sbox_distinct_delta(&s, &s2, &sm_raw);
             let b6 = b56[1] ^ dmid;
-            let (sm, sim) = key_ct::keyed_sbox_ct(&a5, b56[0], &a6, b6);
             let ksm = KeyedSbox::new(&a5, b56[0], &a6, b6);
+            wipe_bytes(&mut s);
+            wipe_bytes(&mut s2_raw);
+            wipe_bytes(&mut s2);
+            wipe_bytes(&mut sm_raw);
             let tags = key_ct::tags_from_bytes::<64>(&sp.take_n::<{ key_ct::PERM64_LEN }>());
             let bridge = key_ct::shuffle_from_tags(&tags);
             rounds.push(Round {
                 rk,
-                s,
-                si,
-                s2,
-                si2,
-                sm,
-                sim,
                 bridge,
                 ks,
                 ks2,
@@ -740,30 +719,106 @@ impl Cipher {
     fn round_enc(&self, g: &mut [u8; BLOCK_LEN], r: usize) {
         let rk = &self.rounds[r];
         xor_in_place(g, &rk.rk);
-        sub_bytes(g, &rk.s);
-        self.chord(g, false);
-        self.bridges(g, &rk.bridge, r, false);
-        self.triplets(g, false);
+        sbox_ct::sub_bytes(g, &rk.ks, false);
+        self.chord(g, false, true);
+        bridges_ct(g, &rk.bridge, r, false);
+        self.triplets(g, false, true);
         bow(g, false);
-        sub_bytes(g, &rk.sm);
-        self.cross(g, false);
-        sub_bytes(g, &rk.s2);
+        sbox_ct::sub_bytes(g, &rk.ksm, false);
+        self.cross(g, false, true);
+        sbox_ct::sub_bytes(g, &rk.ks2, false);
+        self.tie(g, false, true);
     }
 
     fn round_dec(&self, g: &mut [u8; BLOCK_LEN], r: usize) {
         let rk = &self.rounds[r];
-        sub_bytes(g, &rk.si2);
-        self.cross(g, true);
-        sub_bytes(g, &rk.sim);
+        self.tie(g, true, true);
+        sbox_ct::sub_bytes(g, &rk.ks2, true);
+        self.cross(g, true, true);
+        sbox_ct::sub_bytes(g, &rk.ksm, true);
         bow(g, true);
-        self.triplets(g, true);
-        self.bridges(g, &rk.bridge, r, true);
-        self.chord(g, true);
-        sub_bytes(g, &rk.si);
+        self.triplets(g, true, true);
+        bridges_ct(g, &rk.bridge, r, true);
+        self.chord(g, true, true);
+        sbox_ct::sub_bytes(g, &rk.ks, true);
         xor_in_place(g, &rk.rk);
     }
 
-    fn chord(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
+    /// The old N3 lookup-table reference (secret-indexed 256-byte S-box tables,
+    /// Field.mul table, state addressed by the bridge permutation). NOT constant
+    /// time. Test / lab only, kept to prove the N4 path computes the same bytes.
+    #[cfg(any(test, feature = "lab"))]
+    pub fn encrypt_block_table_n3(&self, pt: &[u8; BLOCK_LEN]) -> [u8; BLOCK_LEN] {
+        let t = table_ref::Tables::new(self);
+        let mut g = *pt;
+        for r in 0..NR {
+            let rk = &self.rounds[r];
+            xor_in_place(&mut g, &rk.rk);
+            table_ref::sub_bytes(&mut g, &t.s[r]);
+            self.chord(&mut g, false, false);
+            self.bridges(&mut g, &rk.bridge, r, false);
+            self.triplets(&mut g, false, false);
+            table_ref::bow(&mut g, false);
+            table_ref::sub_bytes(&mut g, &t.sm[r]);
+            self.cross(&mut g, false, false);
+            table_ref::sub_bytes(&mut g, &t.s2[r]);
+            self.tie(&mut g, false, false);
+        }
+        xor_in_place(&mut g, &self.white);
+        g
+    }
+
+    #[cfg(any(test, feature = "lab"))]
+    pub fn decrypt_block_table_n3(&self, ct: &[u8; BLOCK_LEN]) -> [u8; BLOCK_LEN] {
+        let t = table_ref::Tables::new(self);
+        let mut g = *ct;
+        xor_in_place(&mut g, &self.white);
+        for r in (0..NR).rev() {
+            let rk = &self.rounds[r];
+            self.tie(&mut g, true, false);
+            table_ref::sub_bytes(&mut g, &t.si2[r]);
+            self.cross(&mut g, true, false);
+            table_ref::sub_bytes(&mut g, &t.sim[r]);
+            table_ref::bow(&mut g, true);
+            self.triplets(&mut g, true, false);
+            self.bridges(&mut g, &rk.bridge, r, true);
+            self.chord(&mut g, true, false);
+            table_ref::sub_bytes(&mut g, &t.si[r]);
+            xor_in_place(&mut g, &rk.rk);
+        }
+        g
+    }
+
+    /// Lab hook (dudect): the constant-time reference tie on one block.
+    #[cfg(feature = "lab")]
+    pub fn lab_tie_ref(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
+        self.tie(g, inverse, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tie_for_test(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
+        self.tie(g, inverse, true)
+    }
+
+    /// N4 "tie": the 8x8 chord MDS (branch 9) along each staff (the 8 beats of one face),
+    /// applied after S2 so S2_r and S_(r+1) are no longer one composite byte box.
+    fn tie(&self, g: &mut [u8; BLOCK_LEN], inverse: bool, ct: bool) {
+        let m: &[[u8; 8]; 8] = if inverse {
+            &self.field.chord_inv
+        } else {
+            &self.field.chord
+        };
+        let rows: Vec<&[u8]> = m.iter().map(|r| r.as_slice()).collect();
+        for f in 0..NF {
+            let mut v = [0u8; 8];
+            v.copy_from_slice(&g[idx(f, 0)..idx(f, 0) + 8]);
+            let mut out = [0u8; 8];
+            self.field.mat_vec_sel(&rows, &v, &mut out, ct);
+            g[idx(f, 0)..idx(f, 0) + 8].copy_from_slice(&out);
+        }
+    }
+
+    fn chord(&self, g: &mut [u8; BLOCK_LEN], inverse: bool, ct: bool) {
         let m: &[[u8; 8]; 8] = if inverse {
             &self.field.chord_inv
         } else {
@@ -775,7 +830,7 @@ impl Cipher {
                 let mut v = [0u8; 8];
                 v.copy_from_slice(&g[idx(f, 0)..idx(f, 0) + 8]);
                 let mut out = [0u8; 8];
-                self.field.mat_vec(&rows, &v, &mut out);
+                self.field.mat_vec_sel(&rows, &v, &mut out, ct);
                 g[idx(f, 0)..idx(f, 0) + 8].copy_from_slice(&out);
             }
         };
@@ -786,7 +841,7 @@ impl Cipher {
                     v[i] = g[idx(lo + i, t)];
                 }
                 let mut out = [0u8; 8];
-                self.field.mat_vec(&rows, &v, &mut out);
+                self.field.mat_vec_sel(&rows, &v, &mut out, ct);
                 for i in 0..8 {
                     g[idx(lo + i, t)] = out[i];
                 }
@@ -803,6 +858,7 @@ impl Cipher {
         }
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn bridges(&self, g: &mut [u8; BLOCK_LEN], bridge: &[u8; 64], r: usize, inverse: bool) {
         for c in 0..64 {
             let fi = c / NB;
@@ -825,17 +881,19 @@ impl Cipher {
         }
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn mix2(&self, u: u8, v: u8) -> (u8, u8) {
         (u ^ v, u ^ self.field.m(2, v))
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn mix2_inv(&self, a: u8, b: u8) -> (u8, u8) {
         let v = self.field.m(self.field.inv3, a ^ b);
         let u = a ^ v;
         (u, v)
     }
 
-    fn triplets(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
+    fn triplets(&self, g: &mut [u8; BLOCK_LEN], inverse: bool, ct: bool) {
         let mats: &[[[u8; 3]; 3]; 6] = if inverse {
             &self.field.trip_inv
         } else {
@@ -854,7 +912,7 @@ impl Cipher {
                 let v = [g[idx(f, i)], g[idx(f, j)], g[idx(f, k)]];
                 let rows: Vec<&[u8]> = mats[t].iter().map(|r| r.as_slice()).collect();
                 let mut out = [0u8; 3];
-                self.field.mat_vec(&rows, &v, &mut out);
+                self.field.mat_vec_sel(&rows, &v, &mut out, ct);
                 g[idx(f, i)] = out[0];
                 g[idx(f, j)] = out[1];
                 g[idx(f, k)] = out[2];
@@ -862,7 +920,7 @@ impl Cipher {
         }
     }
 
-    fn cross(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
+    fn cross(&self, g: &mut [u8; BLOCK_LEN], inverse: bool, ct: bool) {
         let m: &[[u8; 16]; 16] = if inverse {
             &self.field.cross_inv
         } else {
@@ -875,7 +933,7 @@ impl Cipher {
                 v[f] = g[idx(f, t)];
             }
             let mut out = [0u8; 16];
-            self.field.mat_vec(&rows, &v, &mut out);
+            self.field.mat_vec_sel(&rows, &v, &mut out, ct);
             for f in 0..NF {
                 g[idx(f, t)] = out[f];
             }
@@ -889,18 +947,154 @@ fn xor_in_place(g: &mut [u8; BLOCK_LEN], k: &[u8; BLOCK_LEN]) {
     }
 }
 
-fn sub_bytes(g: &mut [u8; BLOCK_LEN], box_: &[u8; 256]) {
-    for b in g.iter_mut() {
-        *b = box_[*b as usize];
+/// N4 constant-time matrix-vector product over GF(2^8)/0x1F5: public matrix
+/// entries, secret vector, gf::mul is a fixed masked shift-XOR loop.
+fn mat_vec_ct(rows: &[&[u8]], vec: &[u8], out: &mut [u8]) {
+    for (i, row) in rows.iter().enumerate() {
+        let mut acc = 0u8;
+        for (j, &x) in vec.iter().enumerate() {
+            acc ^= gf::mul(row[j], x);
+        }
+        out[i] = acc;
     }
 }
 
+/// N4 constant-time bridge layer. The bridge permutation is secret, so the
+/// partner byte of each source cell c (faces 0..7, cell c) in faces 8..15 is
+/// fetched and stored back with a full 64-cell masked scan: every access is to
+/// a public address. Pairs are disjoint (bridge is a permutation), so doing
+/// all gathers, then all mixes, then all scatters equals the N3 sequential loop.
+fn bridges_ct(g: &mut [u8; BLOCK_LEN], bridge: &[u8; 64], r: usize, inverse: bool) {
+    let mut hi = [0u8; 64];
+    for (c, h) in hi.iter_mut().enumerate() {
+        let mut v = 0u8;
+        for o in 0..64 {
+            v |= g[64 + o] & key_ct::ct_eq_u8(o as u8, bridge[c]);
+        }
+        *h = v;
+    }
+    let even = r & 1 == 0; // round index: public
+    for (c, h) in hi.iter_mut().enumerate() {
+        let (a, b) = if even { (g[c], *h) } else { (*h, g[c]) };
+        let (u, v) = if inverse { mix2_inv_ct(a, b) } else { mix2_ct(a, b) };
+        if even {
+            g[c] = u;
+            *h = v;
+        } else {
+            *h = u;
+            g[c] = v;
+        }
+    }
+    for o in 0..64 {
+        let mut v = 0u8;
+        for (c, h) in hi.iter().enumerate() {
+            v |= h & key_ct::ct_eq_u8(bridge[c], o as u8);
+        }
+        g[64 + o] = v;
+    }
+    wipe_bytes(&mut hi);
+}
+
+#[inline(always)]
+fn mix2_ct(u: u8, v: u8) -> (u8, u8) {
+    (u ^ v, u ^ gf::xtime(v))
+}
+
+#[inline(always)]
+fn mix2_inv_ct(a: u8, b: u8) -> (u8, u8) {
+    let v = gf::mul(gf::INV3, a ^ b);
+    (a ^ v, v)
+}
+
+/// N4: variable rotate with no branch (x86 ROL by CL is constant time; the
+/// N3 version branched on n == 0, and n can come from state bytes in the bow).
+#[inline(always)]
 fn rotl8(x: u8, n: u32) -> u8 {
-    let n = n & 7;
-    if n == 0 {
-        x
-    } else {
-        x.rotate_left(n)
+    x.rotate_left(n & 7)
+}
+
+#[cfg(any(test, feature = "lab"))]
+mod table_ref {
+    //! Old N3 table pieces (NOT constant time), test / lab only.
+    use super::*;
+
+    pub(super) struct Tables {
+        pub s: Vec<[u8; 256]>,
+        pub si: Vec<[u8; 256]>,
+        pub s2: Vec<[u8; 256]>,
+        pub si2: Vec<[u8; 256]>,
+        pub sm: Vec<[u8; 256]>,
+        pub sim: Vec<[u8; 256]>,
+    }
+
+    impl Tables {
+        pub fn new(c: &Cipher) -> Tables {
+            let mut t = Tables { s: vec![], si: vec![], s2: vec![], si2: vec![], sm: vec![], sim: vec![] };
+            for rd in &c.rounds {
+                let (a, b) = key_ct::tables_from_keyed(&rd.ks);
+                t.s.push(a);
+                t.si.push(b);
+                let (a, b) = key_ct::tables_from_keyed(&rd.ks2);
+                t.s2.push(a);
+                t.si2.push(b);
+                let (a, b) = key_ct::tables_from_keyed(&rd.ksm);
+                t.sm.push(a);
+                t.sim.push(b);
+            }
+            t
+        }
+    }
+
+    pub(super) fn sub_bytes(g: &mut [u8; BLOCK_LEN], box_: &[u8; 256]) {
+        for b in g.iter_mut() {
+            *b = box_[*b as usize];
+        }
+    }
+
+    fn rotl8_old(x: u8, n: u32) -> u8 {
+        let n = n & 7;
+        if n == 0 {
+            x
+        } else {
+            x.rotate_left(n)
+        }
+    }
+
+    fn stroke(u: u8, v: u8, p: u8, inv: bool) -> (u8, u8) {
+        let r1 = BOW_ROT_BASE + (p as u32 % BOW_ROT_MOD);
+        let r2 = BOW_ROT_BASE + ((p as u32 >> BOW_R2_SHIFT) % BOW_ROT_MOD);
+        if !inv {
+            let u = u.wrapping_add(rotl8_old(v, r1));
+            let v = v ^ rotl8_old(u, r2);
+            (u, v)
+        } else {
+            let v = v ^ rotl8_old(u, r2);
+            let u = u.wrapping_sub(rotl8_old(v, r1));
+            (u, v)
+        }
+    }
+
+    pub(super) fn bow(g: &mut [u8; BLOCK_LEN], inverse: bool) {
+        for f in 0..NF {
+            let mut s = [0u8; 8];
+            s.copy_from_slice(&g[idx(f, 0)..idx(f, 0) + 8]);
+            if !inverse {
+                for (st, &k) in BOW_STROKES.iter().zip(BOW_PRESSURE_ROT.iter()) {
+                    let (i, j, p) = *st;
+                    let (u, v) = stroke(s[i], s[j], rotl8_old(s[p], k), false);
+                    s[i] = u;
+                    s[j] = v;
+                }
+            } else {
+                for (st, &k) in BOW_STROKES.iter().zip(BOW_PRESSURE_ROT.iter()).rev() {
+                    let (i, j, p) = *st;
+                    let (u, v) = stroke(s[i], s[j], rotl8_old(s[p], k), true);
+                    s[i] = u;
+                    s[j] = v;
+                }
+            }
+            g[idx(f, 0)..idx(f, 0) + 8].copy_from_slice(&s);
+        }
     }
 }
 
@@ -977,6 +1171,16 @@ mod fallback_tests;
 mod aead_tests;
 #[cfg(test)]
 mod aead_pv_tests;
+#[cfg(test)]
+mod aead_seg_tests;
+#[cfg(test)]
+mod aead_pvseg_tests;
+#[cfg(test)]
+mod aead_pvseg_attack_tests;
+#[cfg(test)]
+mod aead_pvseg2_attack_tests;
+#[cfg(test)]
+mod n4_kat_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1037,7 +1241,7 @@ mod tests {
 
     #[test]
     fn fix1_vectors_match_portable_and_gfni() {
-        let raw = include_str!("../../vectors/fix1_vectors.json");
+        let raw = include_str!("../../vectors/n4mix_vectors.json");
         let recs = parse_vector_records(raw);
         assert!(recs.len() >= 5, "parsed {} vectors", recs.len());
         for rec in &recs {
@@ -1183,6 +1387,16 @@ mod tests {
         m
     }
 
+    struct TestTabs {
+        s: [u8; 256],
+        si: [u8; 256],
+        s2: [u8; 256],
+        si2: [u8; 256],
+        sm: [u8; 256],
+        sim: [u8; 256],
+        bridge: [u8; 64],
+    }
+
     #[test]
     fn key_schedule_sboxes_distinct_bijective_and_sm4_ddt() {
         let sm4_max = ddt_max(&SM4_SBOX);
@@ -1214,6 +1428,10 @@ mod tests {
             let c = Cipher::new(&seed, &nonce);
             assert_eq!(c.rounds.len(), NR);
             for (r, rd) in c.rounds.iter().enumerate() {
+                let (s, si) = key_ct::tables_from_keyed(&rd.ks);
+                let (s2, si2) = key_ct::tables_from_keyed(&rd.ks2);
+                let (sm, sim) = key_ct::tables_from_keyed(&rd.ksm);
+                let rd = TestTabs { s, si, s2, si2, sm, sim, bridge: rd.bridge };
                 let mut seen = [false; 256];
                 for x in 0..256 {
                     seen[rd.s[x] as usize] = true;
@@ -1233,10 +1451,51 @@ mod tests {
             }
             if k < 4 {
                 for rd in &c.rounds {
-                    assert_eq!(ddt_max(&rd.s), sm4_max);
-                    assert_eq!(ddt_max(&rd.s2), sm4_max);
-                    assert_eq!(ddt_max(&rd.sm), sm4_max);
+                    assert_eq!(ddt_max(&crate::sbox_ct::fwd_table(&rd.ks)), sm4_max);
+                    assert_eq!(ddt_max(&crate::sbox_ct::fwd_table(&rd.ks2)), sm4_max);
+                    assert_eq!(ddt_max(&crate::sbox_ct::fwd_table(&rd.ksm)), sm4_max);
                 }
+            }
+        }
+    }
+}
+
+/// Lab-only hooks to time the keyed S-box on its own (n3dudect_sbox).
+#[cfg(feature = "lab")]
+pub mod lab_sbox {
+    use crate::key_ct;
+    use crate::sbox_aff::KeyedSbox;
+
+    pub const KEY_BYTES: usize = 2 * key_ct::GL2_LEN + 2;
+
+    pub struct LabSbox {
+        ks: KeyedSbox,
+        fwd: [u8; 256],
+    }
+
+    impl LabSbox {
+        /// Same derivation as one key-schedule S-box: two GL(8,2) matrices from
+        /// sponge-style bytes plus two XOR constants.
+        pub fn from_bytes(b: &[u8; KEY_BYTES]) -> LabSbox {
+            let g = key_ct::GL2_LEN;
+            let a1 = key_ct::gl2_from_bytes(b[..g].try_into().unwrap());
+            let a2 = key_ct::gl2_from_bytes(b[g..2 * g].try_into().unwrap());
+            let ks = KeyedSbox::new(&a1, b[2 * g], &a2, b[2 * g + 1]);
+            let fwd = crate::sbox_ct::fwd_table(&ks);
+            LabSbox { ks, fwd }
+        }
+        /// N4 constant-time forward S-box over a buffer.
+        pub fn fwd_ct(&self, x: &mut [u8]) {
+            crate::sbox_ct::sub_bytes(x, &self.ks, false)
+        }
+        /// N4 constant-time inverse S-box over a buffer.
+        pub fn inv_ct(&self, x: &mut [u8]) {
+            crate::sbox_ct::sub_bytes(x, &self.ks, true)
+        }
+        /// Old N3 style: secret-indexed 256-byte table lookup (control only).
+        pub fn fwd_table(&self, x: &mut [u8]) {
+            for b in x.iter_mut() {
+                *b = self.fwd[*b as usize];
             }
         }
     }

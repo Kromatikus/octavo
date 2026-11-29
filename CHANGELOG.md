@@ -5,6 +5,33 @@ list of every historical revision; those remain in [README.md](README.md).
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## 2026-11-29
+
+- **N4 is now the primary version** of Octavo in this repository. The N4 tree
+  (frozen as `octavo_n4_002`) replaces the previous contents of [`n3/`](n3/).
+  The previous N3 snapshot remains in git history at commit `a1b378a` and in
+  the frozen `octavo_n3_004` snapshot. N4 cannot open N2 or N3 files.
+- N4 adds a single `octavo-n4` CLI (`n3file` is a compatibility alias) with
+  `keygen`, `check-key`, `seal` (default SN4F over 0x1C, or `--format 0x22`
+  streaming with no 1 GiB cap), `open`, `policy`, and `music`. A slow Python
+  reference matches the block and 0x1C test vectors. Docs: [n3/SPEC.md](n3/SPEC.md),
+  [n3/README.md](n3/README.md), [n3/SECURITY.md](n3/SECURITY.md),
+  [n3/ATTACKS.md](n3/ATTACKS.md), [n3/LINER_NOTES.md](n3/LINER_NOTES.md).
+- Speed: leaner chord multiplies and idle-lane overlap. On the lab machine the
+  combined build was about 11% faster on AVX-512 (128 blocks) and about 11%
+  faster on the portable AEAD path versus the first N4 freeze, winning back
+  most of the tie-mix cost. Cipher output is byte-identical to `octavo_n4_001`
+  (7,684 identity checks). A timing-leak check on the combined build was clean.
+- The playground now defaults to N4 (SN4F or 0x22 streaming, plus Hear from a
+  sealed file). The N3 tab and N3 004 vector suite were removed, since the N3
+  code is no longer in the tree; leftover `SN3C/` / `SN3F/` files are rejected
+  with a clear error. Legacy N2 and vetted AES-GCM-SIV still work.
+- README.md now leads with N4. N2 (`sneak_n2.py`, `octavo.py`, and the
+  [`rust/`](rust/) `octavo` CLI) is described as legacy but still available.
+  No N2 cipher, format, or sneak-staff picture was changed.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## 2026-11-25
 
 - N3 Hear now renders three voices in WAV, MIDI and SID: the original 16-note

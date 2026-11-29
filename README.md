@@ -3,50 +3,100 @@
 
 # Octavo
 
-Octavo is a homemade, experimental, music-themed 1024-bit block cipher
-(working name N2). A 128-byte block is laid out as 16 staffs of 8 beats —
-the faces of two octahedra — and runs for 16 rounds in 4/4, with overlapping
-three-beat "triplet" mixes. The live Python reference is `sneak_n2.py`
-(revision **rehearsal-honest2**). A byte-compatible [Rust port](rust/) and
-the `octavo` command-line tool live in [`rust/`](rust/), including the key
-"earworm" (WAV, MIDI, and C64 SID).
+Octavo is a homemade, experimental, music-themed 1024-bit block cipher.
+The primary version in this repository is **N4**, an experimental 16-round
+cipher with SIV-style AEAD modes (default SN4F over 0x1C, plus streaming 0x22
+for large files), a single `octavo-n4` command, a slow Python reference, and
+a display-only song derived from a sealed file.
+
+In this repository the N4 tree lives under [`n3/`](n3/) — it replaced the
+previous N3 snapshot. Previous N3 remains in git history at commit
+[`a1b378a`](https://github.com/Kromatikus/octavo/commit/a1b378abca49e8e9ad47be75479c8d7abc8552fb)
+and in the frozen `octavo_n3_004` snapshot. N4 cannot open N2 or N3 files.
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-N2 (`sneak_n2.py`, `octavo.py`, and [`rust/`](rust/)) is the **default, live
-cipher** in this repository. An experimental lab successor, **N3**, lives in
-[`n3/`](n3/) and is not interchangeable with N2. See [N3 (experimental)](#n3-experimental) below.
+In-house attacks on the 16-round N4 block function found no full-round break.
+Known-answer tests, a 7,684-check identity harness, and a timing-leak check
+on the combined build all passed. There is **no completed independent external
+review** of N4, and none of that is a proof of security. Treat this as a lab
+cipher with music theming, not as something to protect real secrets. See
+[n3/SECURITY.md](n3/SECURITY.md), [n3/ATTACKS.md](n3/ATTACKS.md), and
+[n3/SPEC.md](n3/SPEC.md).
 
-It has in-house analysis (about 9–10 of 16 rounds of margin at a 2<sup>−256</sup>
-target) and one non-expert outside review. That is not a security proof.
-See [SECURITY.md](SECURITY.md) and [ATTACKS.md](ATTACKS.md).
+## Quick start (N4)
+
+Needs [Rust](https://rustup.rs) (the lab used rustc 1.100). From the
+repository root:
+
+```bash
+export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
+export RUSTFLAGS="-D warnings"
+
+# Library (lab benches are behind --features lab)
+cargo build --release --manifest-path n3/rust/Cargo.toml
+
+# CLI
+cargo build --release --manifest-path n3/cli/Cargo.toml
+BIN=n3/cli/target/release/octavo-n4
+
+$BIN keygen -o my.key
+$BIN seal -k my.key --ad "label" -o file.n4f file.bin
+$BIN open -k my.key --ad "label" -o file.bin file.n4f
+
+# Streaming 0x22 (no 1 GiB cap; good for large files)
+$BIN seal -k my.key --format 0x22 --ad "label" -o file.n4s file.bin
+
+# Display-only song from a sealed file (does not change the cipher)
+$BIN music --blob file.n4f --wav song.wav
+```
+
+`n3file` is a compatibility alias for the same binary. Exit codes: 0 ok;
+1 rejected or failed; 2 usage error. `open` publishes the output file only
+after every check passes. See [n3/README.md](n3/README.md) for formats,
+migration from N2 or N3, and `n3/tools/verify.sh`.
+
+A slow Python reference (`n3/python/octavo_n4.py`) matches the block and
+0x1C test vectors. The 0x1E and 0x22 formats are Rust-only.
 
 ## Try it in the playground
 
 A local browser playground under [`playground/`](playground/) lets you try
-**N2** (v6, v9, and Hear WAV/MIDI/SID), experimental **N3** (format 0x1C, plus Hear from a sealed blob),
-and AES-256-GCM-SIV side by side. Keys are ephemeral (generated in memory
-and not written to disk automatically). There is a 1-bit-flip demo, a Files
-tab, and a Check tab that runs published test vectors. The server runs only
-on `127.0.0.1`.
+**N4** (the default tab: SN4F or 0x22 streaming, plus Hear from a sealed
+file), legacy **N2** (v6, v9, and Hear WAV/MIDI/SID), and AES-256-GCM-SIV
+side by side. Keys are ephemeral (generated in memory and not written to
+disk automatically). There is a 1-bit-flip demo, a Files tab, and a Check
+tab that runs published test vectors. The server runs only on `127.0.0.1`.
+Leftover N3 files are rejected with a clear error.
 
 Build the binaries as [playground/README.md](playground/README.md) describes,
 then from the repository root:
 
 ```bash
+export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
+export RUSTFLAGS="-D warnings"
+cargo build --release --manifest-path n3/cli/Cargo.toml
+unset RUSTFLAGS
 cargo build --release -p octavo-cli --manifest-path rust/Cargo.toml
-cargo build --release --bin n3aead --manifest-path n3/rust/Cargo.toml
 python3 playground/server.py          # http://127.0.0.1:8780/
 ```
 
-Open http://127.0.0.1:8780. N3 is experimental and not interchangeable with
-N2. See [playground/README.md](playground/README.md).
+Open http://127.0.0.1:8780. N4, N2, and AES-GCM-SIV are not interchangeable.
+See [playground/README.md](playground/README.md).
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-## Quick start
+## Legacy N2
 
-### Python
+N2 (`sneak_n2.py`, `octavo.py`, and the [`rust/`](rust/) `octavo` CLI) is
+still available as a legacy cipher. It is not interchangeable with N4.
+The live Python revision is **rehearsal-honest2**. N2 has in-house analysis
+(about 9–10 of 16 rounds of margin at a 2<sup>−256</sup> target) and one
+non-expert outside review. That is not a security proof. See
+[SECURITY.md](SECURITY.md), [ATTACKS.md](ATTACKS.md), and [SPEC.md](SPEC.md)
+for the N2 notes.
+
+### Python (N2)
 
 The cipher itself uses only the standard library. From the repository root:
 
@@ -67,10 +117,10 @@ blob = octavo.seal(key, b"hello", ad=b"from:alice")
 assert octavo.open_(key, blob, ad=b"from:alice") == b"hello"
 ```
 
-`pip install .` installs the package as `octavo-demo`. `sneak1024-seed.txt` is a
-**public demo seed** — anything sealed with it is readable by anyone.
+`pip install .` installs the N2 package as `octavo-demo`. `sneak1024-seed.txt`
+is a **public demo seed** — anything sealed with it is readable by anyone.
 
-### Rust CLI
+### Rust CLI (N2)
 
 Needs [Rust 1.89 or newer](https://rustup.rs). From the `rust/` folder:
 
@@ -90,93 +140,74 @@ run prints the homemade warning once (a marker file under `$OCTAVO_HOME`, or
 ## Running the tests
 
 ```bash
-# Python (numpy is needed only for the test suite)
+# N4 (from n3/; rustc 1.100, RUSTFLAGS=-D warnings)
+n3/tools/verify.sh                     # debug+release builds, KATs, identity, music
+
+# N2 Python (numpy is needed only for the test suite)
 pip install numpy
 python3 -B quick_check.py              # portable sanity check, a few seconds
 python3 -B test_octavo_app.py          # 21 app-API checks
 python3 -B test_sneak_n2.py            # 565 checks, about 10–13 minutes
 python3 -B independent_check/run_check.py   # 79 score vectors from the spec alone
 
-# Rust (from rust/; Rust 1.89+)
+# N2 Rust (from rust/; Rust 1.89+)
 cargo test --release --workspace --all-features
 tools/run_all.sh                       # vectors, Python cross-tests, benches
+
+# Playground
+python3 -B playground/test_app.py
 ```
 
 On a fresh clone, Python checks that need historical lab snapshots not in this
-repository are skipped; the rest of the suite still runs. Rust: 53 tests passed,
-2 ignored (a timed fuzz and a layer-timing bench).
-
-There is no CI on this repository yet; please run the tests locally.
+repository are skipped; the rest of the suite still runs. There is no CI on
+this repository yet; please run the tests locally.
 
 ## Repository map
 
 | Path | What |
 |---|---|
-| `sneak_n2.py` | Live Python cipher (rehearsal-honest2) |
-| `octavo.py` | Small app API (`seal` / `open_`, 32- or 64-byte keys) |
-| `etudes.py` | Lab études (reduced-round / alternate keys) |
-| `score/` | Published test vectors (score v11, 79 vectors) and app vectors |
-| `rust/` | Byte-compatible Rust port, `octavo` CLI, earworm MIDI/SID, dudect results |
-| `n3/` | **Experimental** N3 lab snapshot (`octavo_n3_004`). Not the default. Not interchangeable with N2. |
-| `playground/` | Local localhost playground for N2, experimental N3, and a vetted AES-GCM-SIV path |
-| `independent_check/` | From-scratch checker written only from `SPEC.md` |
-| `analysis/` | Reduced-round tests and automated trail-search reports |
-| `ATTACKS.md`, `SECURITY.md` | Known attacks, limitations, how to report a finding |
-| `SPEC.md`, `LINER_NOTES.md` | Specification and design notes |
-| `hello-world.txt`, `movements-demo.txt`, `rehearsal-demo.txt` | Published sample blobs |
+| `n3/` | **N4** (primary): `octavo-n4` CLI, rust crate, Python reference, SPEC, tests. Replaced the previous N3 snapshot. |
+| `playground/` | Local localhost playground (N4 default, legacy N2, vetted AES-GCM-SIV) |
+| `sneak_n2.py` | Legacy N2 Python cipher (rehearsal-honest2) |
+| `octavo.py` | Legacy N2 app API (`seal` / `open_`, 32- or 64-byte keys) |
+| `etudes.py` | N2 lab études (reduced-round / alternate keys) |
+| `score/` | Published N2 test vectors (score v11, 79 vectors) and app vectors |
+| `rust/` | Byte-compatible N2 Rust port, `octavo` CLI, earworm MIDI/SID, dudect results |
+| `independent_check/` | From-scratch N2 checker written only from `SPEC.md` |
+| `analysis/` | N2 reduced-round tests and automated trail-search reports |
+| `n3/ATTACKS.md`, `n3/SECURITY.md`, `n3/SPEC.md` | N4 attacks, limitations, and specification |
+| `ATTACKS.md`, `SECURITY.md`, `SPEC.md` | Legacy N2 attacks, limitations, and specification |
+| `LINER_NOTES.md` | N2 design notes (N4 liner notes are in `n3/LINER_NOTES.md`) |
+| `hello-world.txt`, `movements-demo.txt`, `rehearsal-demo.txt` | Published N2 sample blobs |
 
 ## Docs and analysis
 
-- [SPEC.md](SPEC.md) — cipher and format specification, including the implementer's reference
-- [LINER_NOTES.md](LINER_NOTES.md) — design notes
-- [ATTACKS.md](ATTACKS.md) — in-house and outside findings
-- [analysis/](analysis/) — reduced-round tests (OCT-2) and trail search (OCT-3)
-- [rust/](rust/) — Rust port and CLI; timing report in [rust/dudect/REPORT.md](rust/dudect/REPORT.md)
-- [n3/](n3/) — experimental N3 lab snapshot and [migration note](n3/MIGRATION.md)
-- [SECURITY.md](SECURITY.md) — why this is not for real secrets, and how to report a weakness
+- [n3/SPEC.md](n3/SPEC.md) — N4 cipher and format specification
+- [n3/SECURITY.md](n3/SECURITY.md) — why N4 is not for real secrets
+- [n3/ATTACKS.md](n3/ATTACKS.md) — in-house N4 findings
+- [n3/LINER_NOTES.md](n3/LINER_NOTES.md) — N4 design notes
+- [SPEC.md](SPEC.md) — legacy N2 specification
+- [LINER_NOTES.md](LINER_NOTES.md) — N2 design notes
+- [ATTACKS.md](ATTACKS.md) — N2 in-house and outside findings
+- [analysis/](analysis/) — N2 reduced-round tests (OCT-2) and trail search (OCT-3)
+- [rust/](rust/) — N2 Rust port and CLI; timing report in [rust/dudect/REPORT.md](rust/dudect/REPORT.md)
+- [SECURITY.md](SECURITY.md) — N2 notes on why this is not for real secrets
 
 ## Status
 
-Current Python revision: **rehearsal-honest2** (2026-11-15). `sneak_n2.py` SHA-256
-`19181bc1623115c075dc5dee25edec388f5413466777d47b7f19fa66d1e71eee`. The Rust port
-matches that file byte for byte and is in [`rust/`](rust/) on GitHub.
+**N4** is the primary version, frozen as `octavo_n4_002` and checked in under
+[`n3/`](n3/). Cipher output is byte-identical to `octavo_n4_001`. On the lab
+machine (Sapphire Rapids class), the polished combined build ran at about
+265 MB/s (AVX-512, 128 blocks) and about 116 MB/s (AVX-512 AEAD, one thread),
+and the 0x22 CLI streamed a 5 GiB file with about 10 MiB of memory.
 
-Speeds on the lab machine used for the Rust port (8 vCPU, Sapphire Rapids class),
-default `gfni-simd` backend: about **2.5 µs to encrypt a block** and **2.9 µs to
-decrypt** one. The CLI seals and opens at about **95 MB/s on one thread** and
-about **390 MB/s seal / 340 MB/s open on eight threads** (256 MiB file, including
-fsync). In-memory library v9 was higher (about 105/101 MB/s at 1 thread, 548/514
-MB/s at 8, 4 MiB). These are measurements, not a guarantee.
+**N2** remains available as legacy. Current N2 Python revision:
+**rehearsal-honest2** (2026-11-15). `sneak_n2.py` SHA-256
+`19181bc1623115c075dc5dee25edec388f5413466777d47b7f19fa66d1e71eee`. The Rust
+port matches that file byte for byte and is in [`rust/`](rust/).
 
-In-house dudect timing tests (2026-11-22) found no evidence of a leak in the data
-path, tag compares, streaming open, or the VPSLLVW bow rotation. Expected flags
-remain for key-schedule rejection sampling, valid-vs-tampered early exit, and a
-known many-key cache effect on `gfni-simd`. Dudect cannot prove the absence of a
-leak. See [rust/dudect/REPORT.md](rust/dudect/REPORT.md).
-
-The sections below are the revision history of the Python tree, kept as a record.
-
-## N3 (experimental)
-
-N3 is a separate lab successor to live N2, frozen as `octavo_n3_004` and checked
-in under [`n3/`](n3/). It is **experimental** and **not interchangeable** with
-N2: N2 blobs start with a version byte and `SN2`; N3 authenticated blobs start
-with `SN3C/` and format `0x1C`. Neither tool can open the other's files.
-Migrating means decrypting with N2 and sealing again with N3. See
-[n3/MIGRATION.md](n3/MIGRATION.md) for the procedure, key handling, and limits.
-The helper `n3/migrate.py` can do a verified one-file conversion after you
-build `n3aead`.
-
-N3 uses the same 128-byte block and 1024-bit seed size, a constant-time key
-schedule, and a parallel PMAC-style authenticated mode (54 bytes of overhead).
-It has no packaged `octavo.seal` app-key wrapper, no score, and no MIDI earworm.
-It has had in-house attacks only; there is no external review of N3. Use a
-**fresh** 1024-bit N3 seed; do not reuse the public N2 demo seed or an N2 app
-key.
-
-N2 remains the default in this repository.
-
-**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+The sections below are the revision history of the N2 Python tree, kept as a
+record.
 
 ## Current live revision — rehearsal-honest2 (2026-11-15, not frozen)
 

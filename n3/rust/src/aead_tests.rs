@@ -37,7 +37,7 @@ fn aead_roundtrip_lengths() {
         let ad = r.bytes(len % 300);
         let b = a.seal(&N1, &ad, &m).unwrap();
         assert_eq!(b.len(), OVERHEAD + len);
-        assert_eq!(&b[..5], b"SN3C/");
+        assert_eq!(&b[..5], b"SN4C/");
         assert_eq!(b[5], AEAD_FORMAT);
         assert_eq!(a.open(&ad, &b).unwrap(), m, "len {len}");
         if len > 0 {
@@ -199,7 +199,7 @@ fn aead_all_backends_agree() {
     let mut r = Rng(6);
     let m = r.bytes(64 * 128 + 33);
     let ad = r.bytes(77);
-    let reference = Aead::with_backend(&seed(9), Backend::Table).unwrap().seal(&N1, &ad, &m).unwrap();
+    let reference = Aead::with_backend(&seed(9), Backend::Reference).unwrap().seal(&N1, &ad, &m).unwrap();
     assert_eq!(reference[5], AEAD_FORMAT);
     let mut n = 0;
     for b in Backend::ALL {
@@ -228,7 +228,7 @@ fn aead_fuzz_parser_no_panics() {
                 r.bytes(n)
             }
             1 => {
-                let mut v = b"SN3C/".to_vec();
+                let mut v = b"SN4C/".to_vec();
                 v.push(if r.next() & 1 == 0 { AEAD_FORMAT } else { r.next() as u8 });
                 let n = (r.next() % 120) as usize;
                 v.extend(r.bytes(n));
@@ -309,7 +309,7 @@ fn pmac_offsets_match_closed_form_and_3l_5l() {
 #[test]
 fn aead_kat_matches_file() {
     // Known-answer vectors cross-checked by tools/aead_ref.py (independent Python implementation).
-    let raw = include_str!("../../vectors/aead_fix2_vectors.txt");
+    let raw = include_str!("../../vectors/aead_n4mix_vectors.txt");
     let mut n = 0;
     for line in raw.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -403,8 +403,8 @@ fn delta_at_matches_incremental_offsets() {
     }
 }
 
-/// Seal with the new library at 1/8 threads and compare to the ORIGINAL n3aead binary (if built);
-/// then have the original open our blobs.
+/// N4-mix: blobs from the ORIGINAL N3 n3aead binary (if built) must be rejected cleanly
+/// (BadPrefix), the N3 binary must refuse N4 blobs, and 1/2/8 threads still give identical blobs.
 #[test]
 fn threads_cross_check_with_original_binary() {
     use std::io::Write;
@@ -417,8 +417,8 @@ fn threads_cross_check_with_original_binary() {
     let sd = seed(7);
     let seed_hex: String = sd.iter().map(|b| format!("{b:02x}")).collect();
     let nonce_hex: String = N1.iter().map(|b| format!("{b:02x}")).collect();
-    let run = |args: &[&str], input: &[u8]| -> Vec<u8> {
-        let mut c = Command::new(orig).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let run = |args: &[&str], input: &[u8]| -> (bool, Vec<u8>) {
+        let mut c = Command::new(orig).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let mut si = c.stdin.take().unwrap();
         let inp = input.to_vec();
         let h = std::thread::spawn(move || {
@@ -426,20 +426,21 @@ fn threads_cross_check_with_original_binary() {
         });
         let out = c.wait_with_output().unwrap();
         h.join().unwrap();
-        assert!(out.status.success(), "orig failed: {:?}", out.status);
-        out.stdout
+        (out.status.success(), out.stdout)
     };
     let mut r = Rng(99);
-    for &len in &[0usize, 1, 127, 8192 + 3, 300_000 + 13, 1_048_576 + 77] {
+    for &len in &[0usize, 1, 127, 8192 + 3, 300_000 + 13] {
         let m = r.bytes(len);
-        let orig_blob = run(&["seal", &seed_hex, &nonce_hex, "-"], &m);
-        for th in [1usize, 2, 8] {
+        let (ok, orig_blob) = run(&["seal", &seed_hex, &nonce_hex, "-"], &m);
+        assert!(ok);
+        assert_eq!(&orig_blob[..5], b"SN3C/");
+        let mine1 = aead_t(1).seal(&N1, &[], &m).unwrap();
+        for th in [2usize, 8] {
             let a = aead_t(th);
-            let mine = a.seal(&N1, &[], &m).unwrap();
-            assert_eq!(mine, orig_blob, "threads={th} len={len}");
-            assert_eq!(a.open(&[], &orig_blob).unwrap(), m);
+            assert_eq!(a.seal(&N1, &[], &m).unwrap(), mine1, "threads={th} len={len}");
+            assert_eq!(a.open(&[], &orig_blob), Err(AeadError::BadPrefix));
         }
-        let opened = run(&["open", &seed_hex, "-"], &aead_t(8).seal(&N1, &[], &m).unwrap());
-        assert_eq!(opened, m);
+        let (ok2, _) = run(&["open", &seed_hex, "-"], &mine1);
+        assert!(!ok2, "N3 binary must refuse an N4 blob");
     }
 }

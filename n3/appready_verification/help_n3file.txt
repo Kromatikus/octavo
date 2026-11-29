@@ -1,0 +1,24 @@
+WARNING: Octavo (N4 draft) is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+octavo-n4: seal/open files with the experimental 1024-bit N4 cipher (default: SN4F v1 over the 0x1C AEAD; --format 0x22 writes a streaming segmented POLYVAL-SIV blob). n3file is a compatibility alias.
+
+Usage: n3file <COMMAND>
+
+Commands:
+  keygen     Make a new key: a 1024-bit seed from the OS CSPRNG, written as 256 hex digits to a NEW 0600 file
+  check-key  Check a key file against the seed policy (never prints the key)
+  seal       Encrypt a file or stdin. Default: SN4F v1 (chunked, each chunk sealed with the N4 0x1C AEAD). `--format 0x22` writes a streaming N4 0x22 POLYVAL-SIV-SEG2 blob (no 1 GiB cap)
+  open       Decrypt and verify. Auto-detects SN4F v1 or an N4 0x22 blob. The output file appears only if EVERY chunk (and, for 0x22, the final tag and every segment) verify. N3-era SN3F/ and SN3C/ files are refused
+  policy     Print the weak-seed policy
+  music      Render a display-only song (WAV, MIDI, and/or SID) from a sealed N4 or N3 blob. Calls python/n4_music.py; this does not change the cipher or format
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+Exit codes: 0 ok; 1 rejected or failed (bad key file, weak seed, auth/format error, I/O); 2 usage error.
+
+Music: `octavo-n4 music --blob FILE --wav song.wav` calls the Python display tool (python/n4_music.py). It does not change the cipher.

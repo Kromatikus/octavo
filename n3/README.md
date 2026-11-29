@@ -1,117 +1,146 @@
-# N3 (experimental)
+# Octavo N4
 
-**This folder is experimental.** Live Octavo in this repository is still **N2**
-(`sneak_n2.py`, `octavo.py`, and the [Rust port and CLI](../rust/)). N2 remains
-the default until N3 has an outside review. Do not treat N3 as a replacement
-for N2 in production, and do not use either for real secrets.
+> In the Kromatikus/octavo repository this tree lives under `n3/` — it replaced
+> the previous N3 snapshot. Previous N3 remains in git history at commit
+> `a1b378a` and in the frozen `octavo_n3_004` snapshot. Verify logs from the
+> freeze (`appready_verification/*.log` and `results/logs/`) were omitted from
+> this checkout; the original freeze, including those logs, is `octavo_n4_002`.
+
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-N3 is the frozen lab snapshot `octavo_n3_004` (23 November 2026). It is a
-separate cipher and a separate blob format. N2 and N3 cannot open each
-other's files.
+N4 is an experimental 1024-bit block cipher and a small set of SIV-style AEAD
+modes built on it. This tree is the polished N4 snapshot: one CLI, a slow
+Python reference, a full spec, and the in-house tests and attack notes. It is
+not a finished, reviewed cipher, and it is not a substitute for AES-GCM-SIV,
+age, or libsodium.
 
-## Formats
+## Honest verdict
 
-- Block cipher domain: `SN3C/` + format byte `0x1B` (128-byte block, 1024-bit
-  seed, 16 rounds, 8-stroke bow, constant-time key setup).
-- Authenticated mode: N3-PMAC-SIV, `SN3C/` + `0x1C`, 54 bytes of overhead
-  (header 6 + nonce 16 + tag 32). Lab CLI: `n3aead`.
-- N2 blobs start with a version byte and `SN2` (v6, v7, or v9). A `0x1C` blob
-  starts with `SN3C/` then `0x1C`.
+In-house attacks on the 16-round N4 block function found no full-round break.
+Known-answer tests, an identity harness (7,684 checks), and a timing-leak
+check on the combined build all passed. There is **no completed independent
+external review**, and none of that is a proof of security. Treat this as a
+lab cipher with music theming, not as something to protect real secrets.
 
-## Build and test
+## Quick start
 
-Needs [rustup](https://rustup.rs) **rustc 1.100** (the system 1.85 compiler
-cannot build the AVX-512 path). From this folder:
-
-```bash
-cd rust
-~/.cargo/bin/cargo test --release --lib
-~/.cargo/bin/cargo build --release --bin n3aead
-```
-
-Lab-only tools (`n3draft`, `n3bench`, `n3fbbench`, `n3setupprof`, `n3dudect`,
-`n3dudect_tag`, `n3dudect_setup`, `n3aeadbench`, `n3layerprof`) are not part of the default build. Build
-them with the `lab` feature:
+The user-facing command is `octavo-n4`. `n3file` is a compatibility alias for
+the same binary, so older scripts keep working.
 
 ```bash
-~/.cargo/bin/cargo build --release --features lab
+export PATH="/home/box/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
+export RUSTFLAGS="-D warnings"
+
+# Library only (default rust build; lab benches are behind --features lab)
+cargo build --release --manifest-path rust/Cargo.toml
+
+# CLI
+cargo build --release --manifest-path cli/Cargo.toml
+
+# The CLI binary is cli/target/release/octavo-n4
+# (or $CARGO_TARGET_DIR/release/octavo-n4 if you set that variable).
+BIN=cli/target/release/octavo-n4
+$BIN keygen -o my.key
+$BIN seal -k my.key --ad "label" -o file.n4f file.bin
+$BIN open -k my.key --ad "label" -o file.bin file.n4f
+
+# Streaming 0x22 (no 1 GiB cap; good for large files)
+$BIN seal -k my.key --format 0x22 --ad "label" -o file.n4s file.bin
+
+# Display-only song from a sealed file (does not change the cipher)
+$BIN music --blob file.n4f --wav song.wav
+# or: python3 python/n4_music.py --blob file.n4f --wav song.wav
 ```
 
-Override the backend with `OCTAVO_N3_BACKEND=avx512gfni|avx2gfni|avx2|portable`
-(`table` is a non-constant-time test path and is never auto-selected).
+Exit codes: 0 ok; 1 rejected or failed; 2 usage error. `open` publishes the
+output file only after every check passes. For SN4F, `-o -` needs
+`--stdout-unverified-tail` and may already have written a verified prefix if a
+later chunk fails. The 0x22 path withholds plaintext until the whole blob
+verifies.
+
+`tools/verify.sh` builds debug and release with `-D warnings`, runs the Rust
+tests, CLI tests, Python KATs, music tests, and the 7,684-check identity
+harness. See `appready_verification/` for a captured run.
+
+N4 cannot open N2 or N3 files. Decrypt the old version, check the plaintext,
+seal with a **fresh** N4 seed and nonce, check the round-trip, then delete
+intermediates carefully. Do not reuse the public N2 demo seed or an N2 32/64-byte
+app key. See [MIGRATION.md](MIGRATION.md) for the older N2 → N3 notes.
+
+## What it is
+
+- **Block cipher.** 128-byte blocks, 1024-bit seed, 16-byte nonce, 16 rounds
+  over GF(2^8) with reduction polynomial `0x1F5`. The state is 16 faces × 8
+  beats (a “staff”). Each round is:
+  `g ^= rk; S; chord; bridges; triplets; bow; SM; cross; S2; tie`.
+  The key schedule uses sponge prefix `SN4C/` and format byte `0x24`. The
+  S-box has a closed form that the constant-time backends evaluate without
+  secret-indexed tables.
+- **AEAD 0x1C (default for files).** PMAC-SIV over the N4 block cipher. Blob
+  prefix `SN4C/` || `0x1C`. This is what SN4F uses, one chunk at a time.
+- **AEAD 0x1E.** POLYVAL-SIV (lab mode, same 54-byte overhead).
+- **AEAD 0x22.** Segmented POLYVAL-SIV-SEG2, for multi-core and large files.
+  `octavo-n4 seal --format 0x22` streams with no 1 GiB cap. The in-memory crate
+  API still has that cap. The CLI does **not** call the provisional streaming
+  opener, which can leak unverified later-segment plaintext.
+- **SN4F v1.** The default file container: a 26-byte header and chunk records
+  of tag || ciphertext, each chunk a 0x1C seal. Bound to the header, the user
+  AD, the chunk index, and a last-chunk flag.
+
+The public demo seed passes the weak-seed *structure* check but is public:
+`seal` refuses it unless you pass `--allow-demo-seed`.
+
+## CLI commands
+
+| Command | What it does |
+|---|---|
+| `octavo-n4 keygen -o KEY` | Write a new 1024-bit seed (256 hex digits, mode 0600). Refuses to overwrite. |
+| `octavo-n4 check-key -k KEY` | Check a key file against the weak-seed rule (never prints the key). |
+| `octavo-n4 seal -k KEY [-o OUT] [IN]` | Encrypt. Default SN4F; `--format 0x22` for a streaming 0x22 blob. |
+| `octavo-n4 open -k KEY -o OUT [IN]` | Decrypt and verify. Auto-detects SN4F or 0x22. Refuses N3-era files. |
+| `octavo-n4 policy` | Print the weak-seed policy. |
+| `octavo-n4 music --blob FILE [--wav X] [--midi X] [--sid X]` | Display-only song from a sealed blob. |
+| `n3file …` | The same binary, under the old name. |
+
+## Python reference
+
+`python/octavo_n4.py` is a slow, independent implementation of the **block
+function**. `python/test_octavo_n4.py` checks it against
+`vectors/n4mix_vectors.json` and, via `tools/aead_ref_n4.py`, the 0x1C vectors
+in `vectors/aead_n4mix_vectors.txt`. It does not implement 0x1E or 0x22; those
+KATs live in the Rust tests. This code is for checking, not for speed or for
+real secrets.
 
 ```bash
-# seal / open (seed is 256 hex digits, nonce 32 hex digits; empty AD is -)
-./target/release/n3aead seal <seed_hex> <nonce_hex> - < message > message.n3
-./target/release/n3aead open <seed_hex> - < message.n3 > message.out
+python3 python/test_octavo_n4.py
 ```
 
-`n3aead` takes the seed on the command line, which can show up in process
-lists. That is a limitation of this lab tool. It runs big inputs on several
-threads (`N3_THREADS`, default: CPUs, at most 8); output bytes do not depend
-on the thread count.
+## Documents
 
-### n3file (streaming file tool)
+| Path | What |
+|---|---|
+| [SPEC.md](SPEC.md) | Full, self-contained N4 specification |
+| [SECURITY.md](SECURITY.md) | Threat model, limits, nonce misuse, streaming caveats |
+| [ATTACKS.md](ATTACKS.md) | In-house attack and timing-check results |
+| [LINER_NOTES.md](LINER_NOTES.md) | Music theme (display only) |
+| [cli/FORMAT.md](cli/FORMAT.md) | SN4F and 0x22 on-wire layouts |
+| [docs/AEAD_ARGUMENT.md](docs/AEAD_ARGUMENT.md) | Security argument for the 0x22 composition |
+| [docs/history/](docs/history/) | Older lab reports (not the living spec) |
 
-`cli/` is a separate crate (`octavo-n3-file`, binary `n3file`) that seals and
-opens big files in a new chunked container, SN3F v1, built on the 0x1C AEAD
-(see `cli/FORMAT.md`). It uses key files (256 hex digits, mode 0600), the same
-weak-seed policy as the N2 `octavo` tool, bounded memory, and writes the opened
-file only after every chunk and the final-chunk flag verify.
-
-```bash
-cd cli && ~/.cargo/bin/cargo build --release
-./target/release/n3file keygen -o my.key
-./target/release/n3file seal -k my.key --ad "label" -o file.n3f file.bin   # -j N, --chunk-size
-./target/release/n3file open -k my.key --ad "label" -o file.bin file.n3f
-~/.cargo/bin/cargo test --release && ./tests/cli_test.sh "$PWD/target/release/n3file" <demo-seed-file>
-```
-
-On a 256 MiB file it ran about 100 MB/s on one thread and 300-370 MB/s on 8
-(N2's `octavo` tool: about the same). N3 is experimental and homemade; this
-tool is for testing it, not for real secrets.
-
-## Migrating from N2
-
-See [MIGRATION.md](MIGRATION.md). Short version: decrypt with N2, check the
-plaintext, seal with `n3aead` under a **fresh** N3 seed and nonce, check the
-round-trip, then delete intermediates carefully. `migrate.py` in this folder
-does those steps for one v6, v7, or v9 file.
-
-Do not reuse the public N2 demo seed or an N2 32/64-byte app key.
+Historical design notes (`N4_MIX.md`, `N4_SBOX.md`, `SPEC_DELTA.md`,
+`spec/N3_SPEC.md`, `DESIGN_NOTES.md`) record how N4 grew out of N3. If they
+disagree with `SPEC.md`, the spec wins.
 
 ## What is here
 
 | Path | What |
 |---|---|
-| `rust/` | N3 Rust crate, tests, and `n3aead` |
-| `cli/` | `n3file` streaming file tool (SN3F v1), `FORMAT.md`, tests |
-| `python/` | Slow independent Python block-function reference |
-| `python/n3_music.py` | Display-only 3-voice WAV/MIDI/SID earworm from a sealed 0x1C blob; `--style ultima` or `--style castle` for original chiptune textures |
-| `spec/N3_SPEC.md` | N3 specification |
-| `vectors/` | Known-answer tests (including 0x1C AEAD) |
-| `tools/` | Python AEAD reference and lab helpers |
-| `SNAPSHOT.md` | Freeze record for `octavo_n3_004` |
-| `SHA256SUMS`, `SHA256SUMS.NOTE` | Checksums of the full freeze; this copy omits some lab trees |
-| `REPORT.md` | Working-copy notes for the 004 line (fix3 key setup) |
-| `MIGRATION.md`, `migrate.py` | N2 → N3 migration |
-
-The frozen 004 snapshot has no score, earworm, or MIDI tool. The live tree adds a presentation-only tool, `python/n3_music.py`, which turns a sealed 0x1C blob into a 3-voice WAV, MIDI and SID (melody, bass, and harmony). The default earworm style keeps the 16-note melody mapping unchanged. `--style ultima` is an original slow chiptune arrangement in the title/loading spirit of 1980s Ultima III/IV, with a plucked 8th-note lead over slow modal pads; it does not use any of that game's tunes. `--style castle` is an original bouncy major-key arcade arrangement in the spirit of early-1980s Universal games; it does not use the Mr. Do's Castle tune or any public-domain melody that game quoted. It does not change the N3 cipher, the 0x1C format, or the published vectors.
-
-```bash
-python3 n3/python/n3_music.py --blob sealed.n3 --wav out.wav --midi out.mid --sid out.sid
-python3 n3/python/n3_music.py --style ultima --blob sealed.n3 --wav ultima.wav --midi ultima.mid --sid ultima.sid
-python3 n3/python/test_n3_music.py
-```
-
-## Status
-
-In-house attacks on 004 found no full 16-round break. The best practical
-distinguisher stopped after 5 of 9 layers in round 1. Proven trail bounds
-are 18 S-boxes in one standalone round and 35 over two. There is **no
-external review** of N3, and no related-key trail proof. Details:
-`/workspace/attacks_octavo_n3_004` on the lab machine (not in this folder).
+| `rust/` | N4 crate (library in the default build; lab bins behind `--features lab`) |
+| `cli/` | `octavo-n4` / `n3file` |
+| `python/` | Slow block-function reference and the music tool |
+| `vectors/` | Known-answer tests |
+| `tools/verify.sh` | App-ready verification script |
+| `appready_verification/` | Captured output of that script |
 
 Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

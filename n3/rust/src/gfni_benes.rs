@@ -256,6 +256,8 @@ unsafe fn bridge_mix_z(l: &mut __m512i, h: &mut __m512i, even: bool, c: &Consts,
 /// one load/store of each register group.
 #[inline]
 #[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+/// Pre-overlap 64-block bridge path; default crypt_slice64 uses slice64_bridges_then_*.
+#[allow(dead_code)]
 unsafe fn slice64_bridges_benes(pos: &mut [__m512i; 128], rk: &RoundK, c: &Consts, inv: bool) {
     let (lo, hi) = pos.split_at_mut(64);
     let lo: &mut [__m512i; 64] = lo.try_into().unwrap();

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "octavo-n4"
+version = "0.1.0"
+description = "Homemade experimental N4 cipher (slow Python reference). Not for real secrets — use AES-GCM-SIV, age, or libsodium."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Kromatikus" }]
+keywords = ["octavo", "n4", "demo", "cipher", "education"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
+    "Intended Audience :: Education",
+]
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+py-modules = ["octavo_n4", "n4_music", "n3_music", "test_octavo_n4", "test_n3_music"]

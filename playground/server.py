@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Octavo playground: a local, 127.0.0.1-only demo of N2, N3, and vetted AEAD.
+"""Octavo playground: a local, 127.0.0.1-only demo of N4, N2, and vetted AEAD.
 
 Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
 
@@ -30,19 +30,21 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path.insert(0, str(REPO_ROOT))
-sys.path.insert(0, str(REPO_ROOT / "n3" / "python"))
 
 import octavo  # noqa: E402
 import sneak_n2 as n2  # noqa: E402
-import n3_music  # noqa: E402
 
 STATIC_DIR = HERE / "static"
 
 # Official build commands (from the repository root).
 OCTAVO_BUILD_CMD = "cargo build --release -p octavo-cli --manifest-path rust/Cargo.toml"
-N3_BUILD_CMD = "cargo build --release --bin n3aead --manifest-path n3/rust/Cargo.toml"
+N4_BUILD_CMD = (
+    "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
+    "&& export RUSTFLAGS=\"-D warnings\" "
+    "&& cargo build --release --manifest-path n3/cli/Cargo.toml"
+)
 OCTAVO_EXPECTED = "rust/target/release/octavo"
-N3_EXPECTED = "n3/rust/target/release/n3aead"
+N4_EXPECTED = "n3/cli/target/release/octavo-n4"
 
 
 def _resolve_cli(env_name: str, repo_rel: str, which_name: str) -> Optional[Path]:
@@ -70,15 +72,17 @@ def _cli_help(kind: str) -> str:
             f"{OCTAVO_BUILD_CMD}. Expected at {OCTAVO_EXPECTED} "
             "(or set OCTAVO_BIN to the binary)."
         )
-    return (
-        "The n3aead CLI is not built yet. From the repository root run: "
-        f"{N3_BUILD_CMD}. Expected at {N3_EXPECTED} "
-        "(or set OCTAVO_N3AEAD_BIN to the binary)."
-    )
+    if kind == "n4":
+        return (
+            "The octavo-n4 CLI is not built yet. From the repository root run: "
+            f"{N4_BUILD_CMD}. Expected at {N4_EXPECTED} "
+            "(or set OCTAVO_N4_BIN to the binary)."
+        )
+    raise ValueError(f"unknown CLI kind {kind!r}")
 
 
 OCTAVO_BIN = _resolve_cli("OCTAVO_BIN", OCTAVO_EXPECTED, "octavo")
-N3_BIN = _resolve_cli("OCTAVO_N3AEAD_BIN", N3_EXPECTED, "n3aead")
+N4_BIN = _resolve_cli("OCTAVO_N4_BIN", N4_EXPECTED, "octavo-n4")
 
 # Repo-root images only (fixed allowlist; never serve arbitrary paths).
 REPO_ASSETS = {
@@ -95,11 +99,17 @@ HONEST = (
 
 N2_APP_LENS = (32, 64)
 SEED_LEN = 128
-N3_NONCE_LEN = 16
-N3_TAG_LEN = 32
 N3_HEADER = b"SN3C/"
-N3_FORMAT = 0x1C
-N3_OVERHEAD = 54  # 5 + 1 + 16 + 32
+N4_SN4F_MAGIC = b"SN4F/"
+N4_AEAD_MAGIC = b"SN4C/"
+N4_SN3F_MAGIC = b"SN3F/"
+N4_FORMAT_1C = 0x1C
+N4_FORMAT_1E = 0x1E
+N4_FORMAT_22 = 0x22
+N4_SN4F_HEADER_LEN = 26  # SN4F/ + version + chunk_size + file_nonce
+N4_SEG22_HEADER_LEN = 23  # SN4C/ + 0x22 + size_code + nonce
+N4_TAG_LEN = 32
+N4_SIZE_CODES = (32768, 65536, 131072, 262144)
 VETTED_MAGIC = b"VGCM"
 VETTED_NONCE_LEN = 12
 VETTED_TAG_LEN = 16
@@ -112,7 +122,7 @@ MAX_PLAYGROUND_MSG = 1 * 1024 * 1024
 MAX_FILE = 8 * 1024 * 1024
 # 8 MiB file as base64 is ~11 MiB, plus JSON wrapping.
 MAX_FILE_REQUEST = 12 * 1024 * 1024
-N3_BACKENDS_ALL = ("avx512gfni", "avx2gfni", "avx2", "portable")
+N4_BACKENDS_ALL = ("avx512gfni", "avx2gfni", "avx2", "portable")
 # `table` is a non-constant-time test path and is never auto-selected.
 SUBPROCESS_TIMEOUT = 30
 HEAR_TIMEOUT = 45
@@ -169,7 +179,8 @@ def _cpu_flags() -> set[str]:
     return flags
 
 
-def detect_n3_backends() -> dict[str, Any]:
+def detect_n4_backends() -> dict[str, Any]:
+    """CPU backends advertised for the N4 rust crate (env name is historical)."""
     flags = _cpu_flags()
     has_avx512 = "avx512f" in flags or "avx512vbmi" in flags or "avx512bw" in flags
     has_gfni = "gfni" in flags
@@ -181,8 +192,7 @@ def detect_n3_backends() -> dict[str, Any]:
         available.insert(0, "avx2gfni")
     if has_avx512 and has_gfni:
         available.insert(0, "avx512gfni")
-    # Preserve advertised order, unique, portable last if somehow missing.
-    ordered = [b for b in N3_BACKENDS_ALL if b in available]
+    ordered = [b for b in N4_BACKENDS_ALL if b in available]
     default = ordered[0] if ordered else "portable"
     return {
         "available": ordered,
@@ -213,8 +223,31 @@ def octavo_cli_version() -> str:
         return "unknown"
 
 
-N3_BACKEND_INFO = detect_n3_backends()
+N4_BACKEND_INFO = detect_n4_backends()
 OCTAVO_VERSION = octavo_cli_version()
+
+
+def octavo_n4_cli_version() -> str:
+    if N4_BIN is None or not Path(N4_BIN).is_file():
+        return "missing"
+    try:
+        r = subprocess.run(
+            [str(N4_BIN), "--version"],
+            capture_output=True,
+            timeout=5,
+            text=True,
+        )
+        out = (r.stdout or r.stderr or "").strip().splitlines()
+        for line in out:
+            line = line.strip()
+            if line and "homemade" not in line.lower() and "WARNING" not in line:
+                return line
+        return out[0] if out else "unknown"
+    except Exception:
+        return "unknown"
+
+
+N4_VERSION = octavo_n4_cli_version()
 
 
 def _unhex(s: str, *, name: str) -> bytes:
@@ -279,12 +312,22 @@ def fresh_n2_seed() -> bytes:
     raise AppError("could not generate an N2 seed", 500)
 
 
-def fresh_n3_seed() -> bytes:
-    for _ in range(8):
+def fresh_n4_seed() -> bytes:
+    """CSPRNG 128-byte seed that passes the same weak-seed policy the N4 CLI uses."""
+    last_err: Optional[Exception] = None
+    for _ in range(32):
         seed = secrets.token_bytes(SEED_LEN)
-        if not _is_all_zero(seed):
+        if _is_all_zero(seed):
+            continue
+        try:
+            n2._seed_bytes(seed)
             return seed
-    raise AppError("could not generate an N3 seed", 500)
+        except Exception as e:
+            last_err = e
+            continue
+    if last_err:
+        raise AppError(f"could not generate a policy-passing N4 seed: {last_err}", 500)
+    raise AppError("could not generate an N4 seed", 500)
 
 
 def fresh_app_key() -> bytes:
@@ -437,33 +480,13 @@ def parse_n2_blob(blob: bytes) -> dict[str, Any]:
     }
 
 
-def parse_n3_blob(blob: bytes) -> dict[str, Any]:
-    if len(blob) < N3_OVERHEAD:
-        raise AppError(f"N3 blob is too short ({len(blob)} bytes, need at least {N3_OVERHEAD})")
-    magic = blob[:5]
-    fmt = blob[5]
-    nonce = blob[6:22]
-    tag = blob[22:54]
-    ct = blob[54:]
-    if magic != N3_HEADER:
-        raise AppError("N3 blob does not start with SN3C/")
-    if fmt != N3_FORMAT:
-        raise AppError(f"N3 blob format byte is 0x{fmt:02X}, expected 0x1C")
-    return {
-        "engine": "n3",
-        "format": "0x1C",
-        "version": fmt,
-        "magic": "SN3C/",
-        "overhead": N3_OVERHEAD,
-        "ciphertext_length": len(ct),
-        "total_length": len(blob),
-        "sections": [
-            _section("header", 0, blob[:6], text="SN3C/ + 0x1C"),
-            _section("nonce", 6, nonce),
-            _section("tag", 22, tag),
-            _section("ciphertext", 54, ct),
-        ],
-    }
+def n3_legacy_error() -> None:
+    """Clear error for leftover N3 (SN3C/ or SN3F/) files. N3 is no longer in the playground."""
+    raise AppError(
+        "this is an N3 (SN3C/ or SN3F/) blob; this playground no longer includes N3, "
+        "and octavo-n4 (SN4C/ / SN4F/) cannot open it. Previous N3 remains in git "
+        "history at commit a1b378a."
+    )
 
 
 def parse_vetted_blob(blob: bytes) -> dict[str, Any]:
@@ -521,16 +544,111 @@ def parse_siv1_blob(blob: bytes) -> dict[str, Any]:
     }
 
 
+def parse_n4_blob(blob: bytes) -> dict[str, Any]:
+    if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+        raise AppError(
+            "this is an N3 (SN3C/ or SN3F/) blob; this octavo-n4 build is N4 "
+            "(SN4C/ / SN4F/) and cannot open it"
+        )
+    if blob.startswith(N4_SN4F_MAGIC):
+        if len(blob) < N4_SN4F_HEADER_LEN + N4_TAG_LEN:
+            raise AppError(
+                f"N4 SN4F file is too short ({len(blob)} bytes, need at least "
+                f"{N4_SN4F_HEADER_LEN + N4_TAG_LEN})"
+            )
+        version = blob[5]
+        if version != 0x01:
+            raise AppError(f"SN4F version is 0x{version:02X}, expected 0x01")
+        chunk_size = int.from_bytes(blob[6:10], "little")
+        file_nonce = blob[10:26]
+        body = blob[N4_SN4F_HEADER_LEN:]
+        tag = body[:N4_TAG_LEN]
+        rest = body[N4_TAG_LEN:]
+        return {
+            "engine": "n4",
+            "format": "SN4F",
+            "version": 1,
+            "magic": "SN4F/",
+            "chunk_size": chunk_size,
+            "overhead": N4_SN4F_HEADER_LEN + N4_TAG_LEN,
+            "ciphertext_length": max(0, len(blob) - N4_SN4F_HEADER_LEN - N4_TAG_LEN),
+            "total_length": len(blob),
+            "sections": [
+                _section("header", 0, blob[:N4_SN4F_HEADER_LEN], text="SN4F/ v1 + chunk size + file nonce"),
+                _section("nonce", 10, file_nonce),
+                _section("tag", N4_SN4F_HEADER_LEN, tag),
+                _section("ciphertext", N4_SN4F_HEADER_LEN + N4_TAG_LEN, rest),
+            ],
+        }
+    if blob.startswith(N4_AEAD_MAGIC):
+        if len(blob) < 6:
+            raise AppError(f"N4 blob is too short ({len(blob)} bytes)")
+        fmt = blob[5]
+        if fmt == N4_FORMAT_22:
+            if len(blob) < N4_SEG22_HEADER_LEN + N4_TAG_LEN:
+                raise AppError(
+                    f"N4 0x22 blob is too short ({len(blob)} bytes, need at least "
+                    f"{N4_SEG22_HEADER_LEN + N4_TAG_LEN})"
+                )
+            size_code = blob[6]
+            nonce = blob[7:N4_SEG22_HEADER_LEN]
+            mid = blob[N4_SEG22_HEADER_LEN:-N4_TAG_LEN]
+            tag = blob[-N4_TAG_LEN:]
+            seg = N4_SIZE_CODES[size_code] if size_code < len(N4_SIZE_CODES) else None
+            return {
+                "engine": "n4",
+                "format": "0x22",
+                "version": fmt,
+                "magic": "SN4C/",
+                "size_code": size_code,
+                "segment_size": seg,
+                "overhead": N4_SEG22_HEADER_LEN + N4_TAG_LEN,
+                "ciphertext_length": len(mid),
+                "total_length": len(blob),
+                "sections": [
+                    _section("header", 0, blob[:N4_SEG22_HEADER_LEN], text="SN4C/ + 0x22 + size code + nonce"),
+                    _section("nonce", 7, nonce),
+                    _section("ciphertext", N4_SEG22_HEADER_LEN, mid),
+                    _section("tag", len(blob) - N4_TAG_LEN, tag),
+                ],
+            }
+        if fmt == N4_FORMAT_1C:
+            if len(blob) < 54:
+                raise AppError(f"N4 0x1C blob is too short ({len(blob)} bytes, need at least 54)")
+            nonce, tag, ct = blob[6:22], blob[22:54], blob[54:]
+            return {
+                "engine": "n4",
+                "format": "0x1C",
+                "version": fmt,
+                "magic": "SN4C/",
+                "overhead": 54,
+                "ciphertext_length": len(ct),
+                "total_length": len(blob),
+                "sections": [
+                    _section("header", 0, blob[:6], text="SN4C/ + 0x1C"),
+                    _section("nonce", 6, nonce),
+                    _section("tag", 22, tag),
+                    _section("ciphertext", 54, ct),
+                ],
+            }
+        if fmt == N4_FORMAT_1E:
+            raise AppError("N4 0x1E (POLYVAL-SIV) is a lab mode and is not offered in this playground")
+        raise AppError(f"N4 SN4C/ format byte is 0x{fmt:02X}, expected 0x1C or 0x22")
+    raise AppError("N4 blob does not start with SN4F/ or SN4C/")
+
+
 def parse_blob_auto(blob: bytes) -> dict[str, Any]:
-    if blob.startswith(N3_HEADER):
-        return parse_n3_blob(blob)
+    if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
+        return parse_n4_blob(blob)
+    if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+        n3_legacy_error()
     if blob.startswith(VETTED_MAGIC):
         return parse_vetted_blob(blob)
     if blob.startswith(SIV1_MAGIC):
         return parse_siv1_blob(blob)
     if len(blob) >= 4 and blob[1:4] == b"SN2":
         return parse_n2_blob(blob)
-    raise AppError("unrecognised blob (expected SN2, SN3C/, or VGCM)")
+    raise AppError("unrecognised blob (expected SN4F/, SN4C/, SN2, SN3C/, or VGCM)")
 
 
 def envelope(blob: bytes, header: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -741,80 +859,143 @@ def _cli_err(r: subprocess.CompletedProcess) -> str:
     return msg
 
 
-def n3_seal(obj: dict) -> dict[str, Any]:
-    if N3_BIN is None or not Path(N3_BIN).is_file():
-        raise AppError(_cli_help("n3"), 503)
+def _n4_format(obj: dict) -> str:
+    raw = str(obj.get("format") or obj.get("n4_format") or "sn4f").strip().lower()
+    if raw in ("sn4f", "n4f", "0x1c", "1c", "default", ""):
+        return "sn4f"
+    if raw in ("0x22", "22", "pvseg", "seg", "streaming"):
+        return "0x22"
+    raise AppError('N4 format must be "sn4f" (default) or "0x22"')
+
+
+@contextmanager
+def _temp_workspace(prefix: str = "octavo_n4_"):
+    """Private temp directory for 0600 key/input/output files; always deleted."""
+    d = tempfile.mkdtemp(prefix=prefix, dir="/tmp")
+    try:
+        yield d
+    finally:
+        try:
+            for name in os.listdir(d):
+                try:
+                    os.remove(os.path.join(d, name))
+                except OSError:
+                    pass
+            os.rmdir(d)
+        except OSError:
+            pass
+
+
+def _write_0600(path: str, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _n4_need_bin() -> Path:
+    if N4_BIN is None or not Path(N4_BIN).is_file():
+        raise AppError(_cli_help("n4"), 503)
+    return Path(N4_BIN)
+
+
+def _n4_seed_from(obj: dict, *, action: str) -> bytes:
+    seed_raw = obj.get("seed_hex") or obj.get("seed") or obj.get("key_hex") or obj.get("key")
+    if not seed_raw:
+        raise AppError(f"N4 {action} needs a 128-byte seed")
+    return require_key(_unhex(str(seed_raw), name="seed"), (SEED_LEN,), "N4 seed")
+
+
+def n4_cli_seal(seed: bytes, msg: bytes, ad: bytes, fmt: str) -> bytes:
+    _n4_need_bin()
+    with _temp_workspace() as d:
+        key_path = os.path.join(d, "key")
+        in_path = os.path.join(d, "in.bin")
+        out_path = os.path.join(d, "out.bin")
+        _write_0600(key_path, seed.hex().encode("ascii") + b"\n")
+        _write_0600(in_path, msg)
+        cmd = [str(N4_BIN), "seal", "--key", key_path, "-o", out_path, in_path]
+        if ad:
+            cmd.extend(["--ad-hex", ad.hex()])
+        if fmt == "0x22":
+            cmd.extend(["--format", "0x22"])
+        r = subprocess.run(cmd, capture_output=True, timeout=SUBPROCESS_TIMEOUT)
+        if r.returncode != 0:
+            err = _cli_err(r)
+            if err.startswith("octavo-n4:"):
+                err = err[len("octavo-n4:") :].strip()
+            raise AppError(err or "N4 CLI seal failed")
+        try:
+            with open(out_path, "rb") as f:
+                return f.read()
+        except OSError as e:
+            raise AppError(f"N4 CLI seal produced no output file: {e}", 500) from e
+
+
+def n4_cli_open(seed: bytes, blob: bytes, ad: bytes) -> bytes:
+    _n4_need_bin()
+    with _temp_workspace() as d:
+        key_path = os.path.join(d, "key")
+        in_path = os.path.join(d, "in.bin")
+        out_path = os.path.join(d, "out.bin")
+        _write_0600(key_path, seed.hex().encode("ascii") + b"\n")
+        _write_0600(in_path, blob)
+        cmd = [str(N4_BIN), "open", "--key", key_path, "-o", out_path, in_path]
+        if ad:
+            cmd.extend(["--ad-hex", ad.hex()])
+        r = subprocess.run(cmd, capture_output=True, timeout=SUBPROCESS_TIMEOUT)
+        if r.returncode != 0:
+            err = _cli_err(r)
+            if err.startswith("octavo-n4:"):
+                err = err[len("octavo-n4:") :].strip()
+            low = err.lower()
+            if any(k in low for k in ("auth", "reject", "sn3c", "sn3f", "n3 (", "wrong key", "modified", "prefix", "too short")):
+                raise AppError(err or "authentication failed")
+            raise AppError(err or "N4 CLI open failed")
+        if not os.path.isfile(out_path):
+            raise AppError("N4 open failed (no output file was published)")
+        with open(out_path, "rb") as f:
+            return f.read()
+
+
+def n4_seal(obj: dict) -> dict[str, Any]:
+    _n4_need_bin()
     msg = cap_msg(decode_payload(obj, "plaintext"))
     ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
-    seed_raw = obj.get("seed_hex") or obj.get("seed") or obj.get("key_hex") or obj.get("key")
-    if not seed_raw:
-        raise AppError("N3 seal needs a 128-byte seed")
-    seed = require_key(_unhex(str(seed_raw), name="seed"), (SEED_LEN,), "N3 seed")
-    if obj.get("nonce") or obj.get("nonce_hex"):
-        nonce = _unhex(str(obj.get("nonce_hex") or obj.get("nonce")), name="nonce")
-        if len(nonce) != N3_NONCE_LEN:
-            raise AppError(f"N3 nonce must be {N3_NONCE_LEN} bytes (got {len(nonce)})")
-    else:
-        nonce = secrets.token_bytes(N3_NONCE_LEN)
-    backend = (obj.get("backend") or "").strip() or None
-    blob = _n3_run(["seal", seed.hex(), nonce.hex(), ad.hex() if ad else "-"], stdin=msg, backend=backend)
-    header = parse_n3_blob(blob)
-    return envelope(blob, header, engine="n3", used="n3aead 0x1C", backend=backend or "auto")
+    seed = _n4_seed_from(obj, action="seal")
+    fmt = _n4_format(obj)
+    blob = n4_cli_seal(seed, msg, ad, fmt)
+    header = parse_n4_blob(blob)
+    used = "octavo-n4 SN4F (0x1C chunks)" if fmt == "sn4f" else "octavo-n4 0x22 streaming"
+    return envelope(blob, header, engine="n4", used=used, format=header.get("format"))
 
 
-def n3_open(obj: dict) -> dict[str, Any]:
-    if N3_BIN is None or not Path(N3_BIN).is_file():
-        raise AppError(_cli_help("n3"), 503)
+def n4_open(obj: dict) -> dict[str, Any]:
+    _n4_need_bin()
     blob = _blob_from(obj)
     ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
-    seed_raw = obj.get("seed_hex") or obj.get("seed") or obj.get("key_hex") or obj.get("key")
-    if not seed_raw:
-        raise AppError("N3 open needs a 128-byte seed")
-    seed = require_key(_unhex(str(seed_raw), name="seed"), (SEED_LEN,), "N3 seed")
-    backend = (obj.get("backend") or "").strip() or None
+    seed = _n4_seed_from(obj, action="open")
+    if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+        raise AppError(
+            "this is an N3 (SN3C/ or SN3F/) blob; this octavo-n4 build is N4 "
+            "(SN4C/ / SN4F/) and cannot open it"
+        )
+    pt = n4_cli_open(seed, blob, ad)
     try:
-        # Even if the blob is foreign, let n3aead reject it (for the cross-open demo).
-        pt = _n3_run(["open", seed.hex(), ad.hex() if ad else "-"], stdin=blob, backend=backend)
+        header = parse_n4_blob(blob)
     except AppError:
-        raise
+        header = {"total_length": len(blob)}
     return {
         "ok": True,
         "warning": HONEST,
-        "engine": "n3",
-        "used": "n3aead 0x1C",
-        "backend": backend or "auto",
+        "engine": "n4",
+        "used": "octavo-n4",
         "plaintext": _safe_text(pt),
         "plaintext_hex": pt.hex(),
         "plaintext_b64": _b64(pt),
-        "header": parse_n3_blob(blob) if blob.startswith(N3_HEADER) else {"total_length": len(blob)},
+        "header": header,
     }
-
-
-def _n3_run(args: list[str], *, stdin: bytes, backend: Optional[str]) -> bytes:
-    if backend and backend not in N3_BACKENDS_ALL and backend != "table":
-        raise AppError(f"unknown N3 backend {backend!r} (try {', '.join(N3_BACKENDS_ALL)})")
-    env = os.environ.copy()
-    if backend:
-        env["OCTAVO_N3_BACKEND"] = backend
-    r = subprocess.run(
-        [str(N3_BIN), *args],
-        input=stdin,
-        capture_output=True,
-        timeout=SUBPROCESS_TIMEOUT,
-        env=env,
-    )
-    if r.returncode != 0:
-        err = _cli_err(r)
-        low = err.lower()
-        if any(k in low for k in ("tag", "auth", "reject", "mismatch", "bad prefix", "bad format", "too short")):
-            # Keep the CLI's short reason when it is already clear.
-            if err.startswith("n3aead:"):
-                err = err[len("n3aead:") :].strip()
-            raise AppError(err or "authentication failed")
-        if err.startswith("n3aead:"):
-            err = err[len("n3aead:") :].strip()
-        raise AppError(err or "n3aead failed")
-    return r.stdout
 
 
 def vetted_available() -> dict[str, Any]:
@@ -1027,60 +1208,68 @@ def flip_blob(obj: dict) -> dict[str, Any]:
     return out
 
 
+def n4_hear(obj: dict) -> dict[str, Any]:
+    """Display-only song from a sealed N4 blob (`octavo-n4 music`)."""
+    _n4_need_bin()
+    blob = _blob_from(obj)
+    with _temp_workspace() as d:
+        in_path = os.path.join(d, "blob.bin")
+        wav_path = os.path.join(d, "earworm.wav")
+        midi_path = os.path.join(d, "earworm.mid")
+        _write_0600(in_path, blob)
+        cmd = [
+            str(N4_BIN),
+            "music",
+            "--blob",
+            in_path,
+            "--wav",
+            wav_path,
+            "--midi",
+            midi_path,
+        ]
+        r = subprocess.run(cmd, capture_output=True, timeout=HEAR_TIMEOUT)
+        if r.returncode != 0:
+            err = _cli_err(r)
+            if err.startswith("octavo-n4:"):
+                err = err[len("octavo-n4:") :].strip()
+            raise AppError(err or "octavo-n4 music failed")
+
+        def _read(path: str):
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except OSError:
+                return None
+
+        wav = _read(wav_path)
+        midi = _read(midi_path)
+
+    if not wav or len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise AppError("octavo-n4 music did not return a valid WAV file", 500)
+    out = {
+        "ok": True,
+        "warning": HONEST,
+        "engine": "n4",
+        "wav_b64": _b64(wav),
+        "wav_bytes": len(wav),
+        "content_type": "audio/wav",
+        "note": "Display-only earworm from the sealed blob; it does not change the cipher.",
+    }
+    if midi:
+        out["midi_b64"] = _b64(midi)
+        out["midi_bytes"] = len(midi)
+    return out
+
+
 def hear_key(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "n2").strip().lower()
     if engine == "n3":
-        # Display only: a 3-voice tune from the sealed 0x1C blob.
-        # This does not change the N3 cipher, format, or vectors.
-        try:
-            blob = _blob_from(obj)
-        except AppError:
-            raise AppError(
-                "N3 Hear needs a sealed 0x1C blob (blob_hex or blob_b64). "
-                "Seal a message first, then Hear the blob. The tune is "
-                "derived from the blob, not the seed, and is not a way to hide a secret."
-            ) from None
-        try:
-            n3_music.parse_n3_blob(blob)
-        except ValueError as e:
-            raise AppError(str(e)) from e
-        try:
-            style = n3_music.parse_style(obj.get("style") or obj.get("music_style") or "earworm")
-        except ValueError as e:
-            raise AppError(str(e)) from e
-        rendered = n3_music.render(blob, style=style)
-        wav, midi, sid = rendered["wav"], rendered["midi"], rendered["sid"]
-        if not wav or len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
-            raise AppError("N3 hear did not return a valid WAV file", 500)
-        out = {
-            "ok": True,
-            "warning": HONEST,
-            "engine": "n3",
-            "notes": rendered["notes"],
-            "wav_b64": _b64(wav),
-            "wav_bytes": len(wav),
-            "content_type": "audio/wav",
-            "music_note": (
-                "Display only: the 3-voice tune is derived from the sealed blob "
-                "and is not a way to hide a secret. style=ultima and style=castle "
-                "are original music in those chiptune textures, not copies of any "
-                "Ultima or Mr. Do's Castle tune."
-            ),
-            "style": rendered.get("style", "earworm"),
-        }
-        if rendered.get("voices"):
-            out["voices"] = rendered["voices"]
-        if rendered.get("mode"):
-            out["mode"] = rendered["mode"]
-        if rendered.get("bpm"):
-            out["bpm"] = rendered["bpm"]
-        if midi:
-            out["midi_b64"] = _b64(midi)
-            out["midi_bytes"] = len(midi)
-        if sid:
-            out["sid_b64"] = _b64(sid)
-            out["sid_bytes"] = len(sid)
-        return out
+        raise AppError(
+            "N3 is no longer in this playground. Hear is offered for N4 (sealed blob) "
+            "and N2 (key). Previous N3 remains in git history at commit a1b378a."
+        )
+    if engine == "n4":
+        return n4_hear(obj)
     if engine == "vetted":
         raise AppError("Hear is an Octavo feature; the vetted cipher has no earworm.")
     if OCTAVO_BIN is None or not Path(OCTAVO_BIN).is_file():
@@ -1165,15 +1354,30 @@ def api_info() -> dict[str, Any]:
         "warning": HONEST,
         "app": "playground",
         "piece": 2,
+        "default_engine": "n4",
         "file": {
             "max_bytes": MAX_FILE,
+            "n4": "default SN4F v1 over 0x1C, or format=0x22 streaming, via octavo-n4",
             "n2": "v9 rehearsal stream via the octavo CLI (AD supported with --ad-hex)",
-            "n3": "0x1C AEAD via the n3aead CLI (optional AD and OCTAVO_N3_BACKEND)",
+            "n3_legacy": "N3 (SN3C/ / SN3F/) is no longer in this playground; leftover files are rejected with a clear error. Previous N3 remains in git history at a1b378a.",
             "vetted": "AES-256-GCM-SIV file envelope SIV1 || nonce(12) || ciphertext || tag(16)",
         },
         "bind": "127.0.0.1 only",
+        "n4": {
+            "label": "Octavo N4 (default)",
+            "cli_version": N4_VERSION,
+            "formats": ["SN4F v1 (default, chunked 0x1C)", "0x22 streaming POLYVAL-SIV-SEG2"],
+            "magic": ["SN4F/", "SN4C/"],
+            "binary": str(N4_BIN) if N4_BIN and Path(N4_BIN).is_file() else None,
+            "available": bool(N4_BIN and Path(N4_BIN).is_file()),
+            "build": N4_BUILD_CMD,
+            "expected": N4_EXPECTED,
+            "backends": N4_BACKEND_INFO,
+            "music": True,
+            "music_note": "octavo-n4 music renders a display-only song from a sealed SN4F or SN4C/ blob.",
+        },
         "n2": {
-            "label": "Octavo N2 (live)",
+            "label": "Octavo N2",
             "cli_version": OCTAVO_VERSION,
             "formats": ["v6 single-message (octavo.py, 32- or 64-byte app key)", "v9 rehearsal stream (octavo CLI, 128-byte seed)"],
             "binary": str(OCTAVO_BIN) if OCTAVO_BIN and Path(OCTAVO_BIN).is_file() else None,
@@ -1182,27 +1386,10 @@ def api_info() -> dict[str, Any]:
             "expected": OCTAVO_EXPECTED,
             "python_api": "octavo.py / sneak_n2.py",
         },
-        "n3": {
-            "label": "Octavo N3 (experimental 0x1C)",
-            "format": "0x1C",
-            "magic": "SN3C/",
-            "overhead_bytes": N3_OVERHEAD,
-            "nonce_bytes": N3_NONCE_LEN,
-            "tag_bytes": N3_TAG_LEN,
-            "binary": str(N3_BIN) if N3_BIN and Path(N3_BIN).is_file() else None,
-            "available": bool(N3_BIN and Path(N3_BIN).is_file()),
-            "build": N3_BUILD_CMD,
-            "expected": N3_EXPECTED,
-            "backends": N3_BACKEND_INFO,
-            "music": True,
-            "music_note": (
-                "Hear derives a short 3-voice WAV/MIDI/SID tune (melody, bass, "
-                "harmony) from a sealed 0x1C blob. style=earworm is the default; "
-                "style=ultima is an original slower Ultima title/loading texture (not their tunes); "
-                "style=castle is an original bouncy early-80s arcade texture (not the Mr. Do's Castle tune). "
-                "Display only; it does not change the cipher."
-            ),
-            "music_styles": ["earworm", "ultima", "castle"],
+        "n3_legacy": {
+            "label": "Octavo N3 (removed from this playground)",
+            "note": "N3 was replaced by N4 under n3/. Leftover SN3C/ and SN3F/ files are rejected. Previous N3 remains in git history at commit a1b378a and in the frozen octavo_n3_004 snapshot.",
+            "magic": ["SN3C/", "SN3F/"],
         },
         "vetted": {
             "label": "Vetted (recommended for real secrets)",
@@ -1220,17 +1407,17 @@ def api_info() -> dict[str, Any]:
 def api_keygen() -> dict[str, Any]:
     n2_app = fresh_app_key()
     n2_seed = fresh_n2_seed()
-    n3_seed = fresh_n3_seed()
+    n4_seed = fresh_n4_seed()
     out: dict[str, Any] = {
         "ok": True,
         "warning": HONEST,
         "note": "Keys are ephemeral and were not written to disk. Keep them in memory only.",
+        "n4_seed": n4_seed.hex(),
+        "n4_seed_bytes": len(n4_seed),
         "n2_app": n2_app.hex(),
         "n2_app_bytes": len(n2_app),
         "n2_seed": n2_seed.hex(),
         "n2_seed_bytes": len(n2_seed),
-        "n3_seed": n3_seed.hex(),
-        "n3_seed_bytes": len(n3_seed),
     }
     if AESGCMSIV is not None:
         for _ in range(8):
@@ -1296,7 +1483,7 @@ def _download_name(filename: str, ext: str) -> str:
 
 def _opened_name(filename: str) -> str:
     name = filename or "opened.bin"
-    for ext in (".oct", ".n3", ".siv"):
+    for ext in (".oct", ".n3", ".siv", ".n4f", ".n4s", ".n4"):
         if name.lower().endswith(ext):
             return name[: -len(ext)] or "opened.bin"
     return name + ".opened"
@@ -1315,21 +1502,17 @@ def file_seal(obj: dict) -> dict[str, Any]:
         download = _download_name(filename, ".oct")
         used = "octavo CLI v9 rehearsal stream"
     elif engine == "n3":
-        seed_raw = obj.get("seed_hex") or obj.get("seed") or obj.get("key_hex") or obj.get("key")
-        if not seed_raw:
-            raise AppError("N3 file seal needs a 128-byte seed")
-        seed = require_key(_unhex(str(seed_raw), name="seed"), (SEED_LEN,), "N3 seed")
-        if obj.get("nonce") or obj.get("nonce_hex"):
-            nonce = _unhex(str(obj.get("nonce_hex") or obj.get("nonce")), name="nonce")
-            if len(nonce) != N3_NONCE_LEN:
-                raise AppError(f"N3 nonce must be {N3_NONCE_LEN} bytes (got {len(nonce)})")
-        else:
-            nonce = secrets.token_bytes(N3_NONCE_LEN)
-        backend = (obj.get("backend") or "").strip() or None
-        blob = _n3_run(["seal", seed.hex(), nonce.hex(), ad.hex() if ad else "-"], stdin=data, backend=backend)
-        header = parse_n3_blob(blob)
-        download = _download_name(filename, ".n3")
-        used = "n3aead 0x1C"
+        raise AppError(
+            "N3 is no longer in this playground and cannot seal files here. "
+            "Previous N3 remains in git history at commit a1b378a."
+        )
+    elif engine == "n4":
+        seed = _n4_seed_from(obj, action="file seal")
+        fmt = _n4_format(obj)
+        blob = n4_cli_seal(seed, data, ad, fmt)
+        header = parse_n4_blob(blob)
+        download = _download_name(filename, ".n4s" if fmt == "0x22" else ".n4f")
+        used = "octavo-n4 SN4F (0x1C chunks)" if fmt == "sn4f" else "octavo-n4 0x22 streaming"
     elif engine == "vetted":
         if AESGCMSIV is None:
             raise AppError("vetted mode is not available (cryptography AES-GCM-SIV is not installed)", 501)
@@ -1347,7 +1530,7 @@ def file_seal(obj: dict) -> dict[str, Any]:
         download = _download_name(filename, ".siv")
         used = "cryptography AES-256-GCM-SIV (SIV1 file envelope)"
     else:
-        raise AppError('engine must be "n2", "n3", or "vetted"')
+        raise AppError('engine must be "n4", "n2", or "vetted"')
     return {
         "ok": True,
         "warning": HONEST,
@@ -1374,14 +1557,23 @@ def file_open(obj: dict) -> dict[str, Any]:
         header = parse_n2_blob(blob) if len(blob) >= 4 and blob[1:4] == b"SN2" else {"total_length": len(blob)}
         used = "octavo CLI v9 rehearsal stream"
     elif engine == "n3":
-        seed_raw = obj.get("seed_hex") or obj.get("seed") or obj.get("key_hex") or obj.get("key")
-        if not seed_raw:
-            raise AppError("N3 file open needs a 128-byte seed")
-        seed = require_key(_unhex(str(seed_raw), name="seed"), (SEED_LEN,), "N3 seed")
-        backend = (obj.get("backend") or "").strip() or None
-        pt = _n3_run(["open", seed.hex(), ad.hex() if ad else "-"], stdin=blob, backend=backend)
-        header = parse_n3_blob(blob) if blob.startswith(N3_HEADER) else {"total_length": len(blob)}
-        used = "n3aead 0x1C"
+        raise AppError(
+            "N3 is no longer in this playground and cannot open files here. "
+            "Previous N3 remains in git history at commit a1b378a."
+        )
+    elif engine == "n4":
+        seed = _n4_seed_from(obj, action="file open")
+        if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+            raise AppError(
+                "this is an N3 (SN3C/ or SN3F/) blob; this octavo-n4 build is N4 "
+                "(SN4C/ / SN4F/) and cannot open it"
+            )
+        pt = n4_cli_open(seed, blob, ad)
+        try:
+            header = parse_n4_blob(blob)
+        except AppError:
+            header = {"total_length": len(blob)}
+        used = "octavo-n4"
     elif engine == "vetted":
         if AESGCMSIV is None:
             raise AppError("vetted mode is not available (cryptography AES-GCM-SIV is not installed)", 501)
@@ -1399,7 +1591,7 @@ def file_open(obj: dict) -> dict[str, Any]:
         header = parse_siv1_blob(blob)
         used = "cryptography AES-256-GCM-SIV (SIV1 file envelope)"
     else:
-        raise AppError('engine must be "n2", "n3", or "vetted"')
+        raise AppError('engine must be "n4", "n2", or "vetted"')
     return {
         "ok": True,
         "warning": HONEST,
@@ -1421,7 +1613,11 @@ def file_flip(obj: dict) -> dict[str, Any]:
     out = flip_blob(flip_obj)
     out["filename"] = filename
     ext = ".oct"
-    if blob.startswith(N3_HEADER):
+    if blob.startswith(N4_SN4F_MAGIC):
+        ext = ".n4f"
+    elif blob.startswith(N4_AEAD_MAGIC):
+        ext = ".n4s" if len(blob) > 5 and blob[5] == N4_FORMAT_22 else ".n4f"
+    elif blob.startswith(N3_HEADER):
         ext = ".n3"
     elif blob.startswith(SIV1_MAGIC) or blob.startswith(VETTED_MAGIC):
         ext = ".siv"
@@ -1447,24 +1643,34 @@ def api_vectors_run(obj: dict) -> dict[str, Any]:
 
 def dispatch_seal(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "").strip().lower()
+    if engine == "n4":
+        return n4_seal(obj)
     if engine == "n2":
         return n2_seal(obj)
     if engine == "n3":
-        return n3_seal(obj)
+        raise AppError(
+            "N3 is no longer in this playground. Use N4 (default), N2, or vetted mode. "
+            "Previous N3 remains in git history at commit a1b378a."
+        )
     if engine == "vetted":
         return vetted_seal(obj)
-    raise AppError('engine must be "n2", "n3", or "vetted"')
+    raise AppError('engine must be "n4", "n2", or "vetted"')
 
 
 def dispatch_open(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "").strip().lower()
+    if engine == "n4":
+        return n4_open(obj)
     if engine == "n2":
         return n2_open(obj)
     if engine == "n3":
-        return n3_open(obj)
+        raise AppError(
+            "N3 is no longer in this playground. Use N4 (default), N2, or vetted mode. "
+            "Previous N3 remains in git history at commit a1b378a."
+        )
     if engine == "vetted":
         return vetted_open(obj)
-    raise AppError('engine must be "n2", "n3", or "vetted"')
+    raise AppError('engine must be "n4", "n2", or "vetted"')
 
 
 # ---------------------------------------------------------------------------
@@ -1546,6 +1752,7 @@ class Handler(BaseHTTPRequestHandler):
                         {"id": "n2_app", "label": "N2 app vectors", "expected": 6},
                         {"id": "n2_score", "label": "N2 score vectors", "expected": 79},
                         {"id": "n3", "label": "N3 004 AEAD 0x1C vectors", "expected": 6, "backends": 4},
+                        {"id": "n4", "label": "N4 block, 0x1C, and 0x22 vectors"},
                         {"id": "all", "label": "Run all"},
                     ],
                 })

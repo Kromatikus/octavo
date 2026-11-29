@@ -198,6 +198,14 @@ unsafe fn slice64_s(pos: &mut [__m512i; 128], s: &Sb) {
 unsafe fn slice64_staff(pos: &mut [__m512i; 128], inv: bool) {
     for base in [0usize, 8] {
         for t in 0..8 {
+            if t + 1 < 8 {
+                for i in 0..8 {
+                    core::arch::x86_64::_mm_prefetch(
+                        &pos[pidx(base + i, t + 1)] as *const _ as *const i8,
+                        core::arch::x86_64::_MM_HINT_T0,
+                    );
+                }
+            }
             let mut v = [_mm512_setzero_si512(); 8];
             for i in 0..8 {
                 v[i] = pos[pidx(base + i, t)];
@@ -285,40 +293,221 @@ unsafe fn slice64_cross(pos: &mut [__m512i; 128], inv: bool) {
     }
 }
 
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_prefetch_round(rk: &RoundK) {
+    core::arch::x86_64::_mm_prefetch(rk as *const _ as *const i8, core::arch::x86_64::_MM_HINT_T0);
+    core::arch::x86_64::_mm_prefetch(rk.benes.as_ptr() as *const i8, core::arch::x86_64::_MM_HINT_T0);
+}
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_trip_bow_lo(lo: &mut [__m512i; 64], c: &Consts, inv: bool) {
+    for f in 0..8 {
+        let mut v = [_mm512_setzero_si512(); 8];
+        for t in 0..8 {
+            v[t] = lo[8 * f + t];
+        }
+        if !inv {
+            trip_fwd_z(&mut v);
+            bow_cols512(&mut v, c, false);
+        } else {
+            bow_cols512(&mut v, c, true);
+            trip_inv_z(&mut v);
+        }
+        for t in 0..8 {
+            lo[8 * f + t] = v[t];
+        }
+    }
+}
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_s_lo(lo: &mut [__m512i; 64], s: &Sb) {
+    let mut p = 0;
+    while p < 64 {
+        lo[p] = sbox512(lo[p], s);
+        lo[p + 1] = sbox512(lo[p + 1], s);
+        lo[p + 2] = sbox512(lo[p + 2], s);
+        lo[p + 3] = sbox512(lo[p + 3], s);
+        p += 4;
+    }
+}
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_faces_lo(lo: &mut [__m512i; 64], inv: bool) {
+    for f in 0..8 {
+        let mut v = [_mm512_setzero_si512(); 8];
+        for t in 0..8 {
+            v[t] = lo[8 * f + t];
+        }
+        if inv {
+            staff_inv_z(&mut v);
+        } else {
+            staff_fwd_z(&mut v);
+        }
+        for t in 0..8 {
+            lo[8 * f + t] = v[t];
+        }
+    }
+}
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_staff_lo(lo: &mut [__m512i; 64], inv: bool) {
+    for t in 0..8 {
+        let mut v = [_mm512_setzero_si512(); 8];
+        for i in 0..8 {
+            v[i] = lo[pidx(i, t)];
+        }
+        if inv {
+            staff_inv_z(&mut v);
+        } else {
+            staff_fwd_z(&mut v);
+        }
+        for i in 0..8 {
+            lo[pidx(i, t)] = v[i];
+        }
+    }
+}
+
+/// Bridges, then inner-shell trip+bow+SM while inverse Benes finishes on hi,
+/// then outer trip+bow+SM. Output-identical to bridges; trip_bow; SM.
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_bridges_then_trip_sm(
+    pos: &mut [__m512i; 128],
+    rk: &RoundK,
+    c: &Consts,
+    sm: &Sb,
+    inv_bow: bool,
+    mix_inv: bool,
+) {
+    let (lo, hi) = pos.split_at_mut(64);
+    let lo: &mut [__m512i; 64] = lo.try_into().unwrap();
+    let hi: &mut [__m512i; 64] = hi.try_into().unwrap();
+    let mk = &rk.benes;
+    benes_pass_a(hi, mk, true);
+    benes_pass_b(hi, mk, true);
+    for r in 0..8 {
+        let mut v = [_mm512_setzero_si512(); 8];
+        for t in 0..8 {
+            v[t] = hi[r + 8 * t];
+        }
+        benes_stage8(&mut v, mk, 8, r, 8, 1);
+        benes_stage8(&mut v, mk, 9, r, 8, 2);
+        benes_stage8(&mut v, mk, 10, r, 8, 4);
+        for t in 0..8 {
+            bridge_mix_z(&mut lo[r + 8 * t], &mut v[t], rk.even, c, mix_inv);
+        }
+        benes_stage8(&mut v, mk, 10, r, 8, 4);
+        benes_stage8(&mut v, mk, 9, r, 8, 2);
+        benes_stage8(&mut v, mk, 8, r, 8, 1);
+        for t in 0..8 {
+            hi[r + 8 * t] = v[t];
+        }
+    }
+    // lo is finished with bridges: trip+bow + SM on the inner shell.
+    slice64_trip_bow_lo(lo, c, inv_bow);
+    slice64_s_lo(lo, sm);
+    // finish scatter of hi
+    benes_pass_b(hi, mk, false);
+    benes_pass_a(hi, mk, false);
+    // now hi is finished; outer trip+bow + SM
+    slice64_trip_bow_lo(hi, c, inv_bow);
+    slice64_s_lo(hi, sm);
+}
+
+/// Decrypt: after mix, inner chord-inv + S-inv, then inv Benes, then outer chord-inv + S-inv.
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_bridges_then_chord_s(
+    pos: &mut [__m512i; 128],
+    rk: &RoundK,
+    c: &Consts,
+    si: &Sb,
+) {
+    let (lo, hi) = pos.split_at_mut(64);
+    let lo: &mut [__m512i; 64] = lo.try_into().unwrap();
+    let hi: &mut [__m512i; 64] = hi.try_into().unwrap();
+    let mk = &rk.benes;
+    benes_pass_a(hi, mk, true);
+    benes_pass_b(hi, mk, true);
+    for r in 0..8 {
+        let mut v = [_mm512_setzero_si512(); 8];
+        for t in 0..8 {
+            v[t] = hi[r + 8 * t];
+        }
+        benes_stage8(&mut v, mk, 8, r, 8, 1);
+        benes_stage8(&mut v, mk, 9, r, 8, 2);
+        benes_stage8(&mut v, mk, 10, r, 8, 4);
+        for t in 0..8 {
+            bridge_mix_z(&mut lo[r + 8 * t], &mut v[t], rk.even, c, true);
+        }
+        benes_stage8(&mut v, mk, 10, r, 8, 4);
+        benes_stage8(&mut v, mk, 9, r, 8, 2);
+        benes_stage8(&mut v, mk, 8, r, 8, 1);
+        for t in 0..8 {
+            hi[r + 8 * t] = v[t];
+        }
+    }
+    // inner chord-inv: faces then staff, both only on lo
+    slice64_faces_lo(lo, true);
+    slice64_staff_lo(lo, true);
+    slice64_s_lo(lo, si);
+    benes_pass_b(hi, mk, false);
+    benes_pass_a(hi, mk, false);
+    slice64_faces_lo(hi, true);
+    slice64_staff_lo(hi, true);
+    slice64_s_lo(hi, si);
+}
+
 #[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
 unsafe fn crypt_slice64(key: &GfniKey, blocks: &mut [[u8; BLOCK_LEN]], encrypt: bool) {
     debug_assert_eq!(blocks.len(), 64);
     let mut pos = [_mm512_setzero_si512(); 128];
     slice64_load(blocks, &mut pos);
+    slice64_crypt_in_pos(key, &mut pos, encrypt);
+    slice64_store(&pos, blocks);
+}
+
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_crypt_in_pos(key: &GfniKey, pos: &mut [__m512i; 128], encrypt: bool) {
     let c = &key.c;
     if encrypt {
         for r in 0..NR {
             let rk = &key.rounds[r];
-            slice64_xor(&mut pos, &rk.rk);
-            slice64_s(&mut pos, &rk.s);
-            slice64_chord(&mut pos, false);
-            slice64_bridges_benes(&mut pos, rk, c, false);
-            slice64_trip_bow(&mut pos, c, false);
-            slice64_s(&mut pos, &rk.sm);
-            slice64_cross(&mut pos, false);
-            slice64_s(&mut pos, &rk.s2);
+            if r + 1 < NR {
+                slice64_prefetch_round(&key.rounds[r + 1]);
+            }
+            slice64_xor(pos, &rk.rk);
+            slice64_s(pos, &rk.s);
+            slice64_chord(pos, false);
+            slice64_bridges_then_trip_sm(pos, rk, c, &rk.sm, false, false);
+            slice64_cross(pos, false);
+            slice64_s(pos, &rk.s2);
+            slice64_faces(pos, false); // N4 tie (within-face chord MDS)
         }
-        slice64_xor(&mut pos, &key.white);
+        slice64_xor(pos, &key.white);
     } else {
-        slice64_xor(&mut pos, &key.white);
+        slice64_xor(pos, &key.white);
         for r in (0..NR).rev() {
             let rk = &key.rounds[r];
-            slice64_s(&mut pos, &rk.si2);
-            slice64_cross(&mut pos, true);
-            slice64_s(&mut pos, &rk.sim);
-            slice64_trip_bow(&mut pos, c, true);
-            slice64_bridges_benes(&mut pos, rk, c, true);
-            slice64_chord(&mut pos, true);
-            slice64_s(&mut pos, &rk.si);
-            slice64_xor(&mut pos, &rk.rk);
+            if r > 0 {
+                slice64_prefetch_round(&key.rounds[r - 1]);
+            }
+            slice64_faces(pos, true); // N4 tie inverse
+            slice64_s(pos, &rk.si2);
+            slice64_cross(pos, true);
+            slice64_s(pos, &rk.sim);
+            slice64_trip_bow(pos, c, true);
+            slice64_bridges_then_chord_s(pos, rk, c, &rk.si);
+            slice64_xor(pos, &rk.rk);
         }
     }
-    slice64_store(&pos, blocks);
 }
 
 // ---- 32-block (ymm) kernels, same layout ----
@@ -495,12 +684,14 @@ unsafe fn crypt_slice32(key: &GfniKey, blocks: &mut [[u8; BLOCK_LEN]], encrypt: 
             slice32_s(&mut pos, &rk.sm);
             slice32_cross(&mut pos, false);
             slice32_s(&mut pos, &rk.s2);
+            slice32_faces(&mut pos, false); // N4 tie (within-face chord MDS)
         }
         slice32_xor(&mut pos, &key.white);
     } else {
         slice32_xor(&mut pos, &key.white);
         for r in (0..NR).rev() {
             let rk = &key.rounds[r];
+            slice32_faces(&mut pos, true); // N4 tie inverse
             slice32_s(&mut pos, &rk.si2);
             slice32_cross(&mut pos, true);
             slice32_s(&mut pos, &rk.sim);

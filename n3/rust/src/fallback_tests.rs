@@ -28,7 +28,7 @@ fn hex<const N: usize>(s: &str) -> [u8; N] {
 }
 
 fn vectors() -> Vec<(String, [u8; SEED_LEN], [u8; NONCE_LEN], [u8; BLOCK_LEN], [u8; BLOCK_LEN])> {
-    let raw = include_str!("../../vectors/fix1_vectors.json");
+    let raw = include_str!("../../vectors/n4mix_vectors.json");
     let keys = ["name", "seed", "nonce", "pt", "ct"];
     let toks: Vec<&str> = raw.split('"').collect();
     let mut out = Vec::new();
@@ -88,7 +88,7 @@ fn fb_random_cross_backend() {
         for b in blocks.iter_mut() {
             r.fill(b);
         }
-        let reference = Cipher::with_backend(&seed, &nonce, Backend::Table).unwrap();
+        let reference = Cipher::with_backend(&seed, &nonce, Backend::Reference).unwrap();
         let mut want = blocks.clone();
         reference.encrypt_blocks(&mut want);
         for &b in &bs {
@@ -113,7 +113,7 @@ fn fb_env_override_and_errors() {
     assert_eq!(Backend::parse("portable"), Some(Backend::Portable));
     assert_eq!(Backend::parse("nope"), None);
     assert!(Backend::best().supported());
-    assert_ne!(Backend::best(), Backend::Table);
+    assert_ne!(Backend::best(), Backend::Reference);
     for b in Backend::ALL {
         let r = Cipher::with_backend(&[1u8; SEED_LEN], &[2u8; NONCE_LEN], b);
         assert_eq!(r.is_ok(), b.supported());

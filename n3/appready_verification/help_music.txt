@@ -1,0 +1,18 @@
+WARNING: Octavo (N4 draft) is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+
+Render a display-only song (WAV, MIDI, and/or SID) from a sealed N4 or N3 blob. Calls python/n4_music.py; this does not change the cipher or format
+
+Usage: octavo-n4 music [OPTIONS]
+
+Options:
+      --blob <BLOB>        Sealed blob or SN4F file (`-` = stdin) [default: -]
+      --wav <WAV>          Write a 22050 Hz WAV
+      --midi <MIDI>        Write a standard MIDI file
+      --sid <SID>          Write a Commodore 64 PSID v2 file
+      --program <PROGRAM>  General MIDI program for the melody track (0..=127)
+      --style <STYLE>      earworm (default), ultima, or castle [default: earworm]
+      --raw                Treat the input as raw bytes (skip the SN4C/ / SN4F/ check)
+      --force              Replace existing output files
+  -h, --help               Print help
+
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

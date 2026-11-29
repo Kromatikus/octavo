@@ -657,6 +657,34 @@ include!("gfni_ct.rs");
 include!("gfni_slice.rs");
 include!("gfni_benes.rs");
 
+/// N4 tie (one block): chord matrix along each staff, after S2.
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn tie_one(z0: __m512i, z1: __m512i, inverse: bool) -> (__m512i, __m512i) {
+    let faces = split_faces(z0, z1);
+    let mut cols = faces_to_cols(&faces);
+    if inverse {
+        staff_inv_x(&mut cols);
+    } else {
+        staff_fwd_x(&mut cols);
+    }
+    join_faces(&cols_to_faces(&cols))
+}
+
+/// N4 tie (4-block pack).
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn pack4_tie(z: &mut Pack4, inverse: bool) {
+    let faces = split_faces4(*z);
+    let mut cols = faces_to_cols4(&faces);
+    if inverse {
+        staff_inv_z(&mut cols);
+    } else {
+        staff_fwd_z(&mut cols);
+    }
+    *z = join_faces4(&cols_to_faces4(&cols));
+}
+
 #[inline]
 #[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
 unsafe fn encrypt_one(key: &GfniKey, block: &mut [u8; BLOCK_LEN]) {
@@ -684,6 +712,7 @@ unsafe fn encrypt_one(key: &GfniKey, block: &mut [u8; BLOCK_LEN]) {
         cross_fwd_x(&mut faces);
         (z0, z1) = join_faces(&faces);
         (z0, z1) = sbox_block(z0, z1, &rk.s2);
+        (z0, z1) = tie_one(z0, z1, false);
     }
     (z0, z1) = xor_rk(z0, z1, &key.white);
     store_block(block, z0, z1);
@@ -697,6 +726,7 @@ unsafe fn decrypt_one(key: &GfniKey, block: &mut [u8; BLOCK_LEN]) {
     (z0, z1) = xor_rk(z0, z1, &key.white);
     for r in (0..NR).rev() {
         let rk = &key.rounds[r];
+        (z0, z1) = tie_one(z0, z1, true);
         (z0, z1) = sbox_block(z0, z1, &rk.si2);
         let mut faces = split_faces(z0, z1);
         cross_inv_x(&mut faces);
@@ -924,6 +954,9 @@ unsafe fn encrypt_packs<const G: usize>(key: &GfniKey, packs: &mut [Pack4; G]) {
         for g in 0..G {
             pack4_s(&mut packs[g], &rk.s2);
         }
+        for p in packs.iter_mut() {
+            pack4_tie(p, false);
+        }
     }
     for g in 0..G {
         for b in 0..4 {
@@ -943,6 +976,9 @@ unsafe fn decrypt_packs<const G: usize>(key: &GfniKey, packs: &mut [Pack4; G]) {
     }
     for r in (0..NR).rev() {
         let rk = &key.rounds[r];
+        for p in packs.iter_mut() {
+            pack4_tie(p, true);
+        }
         for g in 0..G {
             pack4_s(&mut packs[g], &rk.si2);
         }

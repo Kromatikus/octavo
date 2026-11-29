@@ -1,6 +1,6 @@
 //! Lab bench: n3aead seal/open at 1 vs N threads (in memory). Output bytes are compared too.
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
-use octavo_n3_draft3::aead::{default_threads, Aead};
+use octavo_n4::aead::{default_threads, Aead};
 use std::hint::black_box;
 use std::time::Instant;
 

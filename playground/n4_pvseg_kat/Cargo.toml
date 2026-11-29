@@ -1,0 +1,17 @@
+[package]
+name = "n4-pvseg-kat"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "n4-pvseg-kat"
+path = "src/main.rs"
+
+[dependencies]
+octavo-n4 = { path = "../../n3/rust" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

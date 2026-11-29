@@ -1,9 +1,9 @@
 //! Lab bench: 0x1C PMAC-SIV vs EXPERIMENTAL 0x1E POLYVAL-SIV vs raw N3 cipher, in memory.
 //! Variants are interleaved per trial; each trial averages REPS runs; the median of TRIALS is shown.
 //! usage: n3pvbench [mib=16] [trials=3] [reps=3]
-use octavo_n3_draft3::aead::Aead;
-use octavo_n3_draft3::aead_pv::AeadPv;
-use octavo_n3_draft3::{Backend, Cipher, BLOCK_LEN};
+use octavo_n4::aead::Aead;
+use octavo_n4::aead_pv::AeadPv;
+use octavo_n4::{Backend, Cipher, BLOCK_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 

@@ -1,0 +1,7 @@
+(a) degree <= 4: 0 of 3072 keyed N4 S-boxes (64 keys x 48) have a non-trivial invariant g(S(x)) = g(x) + c
+(a) degree <= 5: 0 of 384 keyed N4 S-boxes (8 keys x 48) have a non-trivial invariant g(S(x)) = g(x) + c
+(a) control: plain inversion over GF(2^8)/0x1F5, degree <= 4 invariant dim = 35 (positive control, expected > 0)
+(b) tie / chord staff (8x8 MDS, one face): sum-of-byte quadratic forms whose image has no cross-byte terms: dim 0 of 224 unknowns
+(b) cross (16x16 MDS, one beat): sum-of-byte quadratic forms whose image has no cross-byte terms: dim 0 of 448 unknowns
+(b) control identity 8x8: dim 224 (expected 224)
+EXIT:0

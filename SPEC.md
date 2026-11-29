@@ -1,3 +1,9 @@
+# Octavo specification (legacy N2)
+
+The primary cipher in this repository is now **N4**. Its specification is
+[n3/SPEC.md](n3/SPEC.md). The rest of this file is the specification of the
+legacy N2 cipher (`sneak_n2.py` / [`rust/`](rust/)).
+
 ## Current live revision — rehearsal-honest2 (2026-11-15, not frozen)
 
 Rehearsal-honest2 fixes every finding of the in-house attack on

@@ -1,5 +1,5 @@
 //! fallback1 bench: single and batch speed per backend, plus key setup.
-use octavo_n3_draft3::{Backend, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
+use octavo_n4::{Backend, Cipher, BLOCK_LEN, NONCE_LEN, SEED_LEN};
 use std::hint::black_box;
 use std::time::Instant;
 

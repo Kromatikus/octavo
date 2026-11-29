@@ -1,0 +1,29 @@
+#[inline]
+#[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
+unsafe fn slice64_staff(pos: &mut [__m512i; 128], inv: bool) {
+    for base in [0usize, 8] {
+        for t in 0..8 {
+            #[cfg(feature = "speed_chord")]
+            if t + 1 < 8 {
+                for i in 0..8 {
+                    core::arch::x86_64::_mm_prefetch(
+                        &pos[pidx(base + i, t + 1)] as *const _ as *const i8,
+                        core::arch::x86_64::_MM_HINT_T0,
+                    );
+                }
+            }
+            let mut v = [_mm512_setzero_si512(); 8];
+            for i in 0..8 {
+                v[i] = pos[pidx(base + i, t)];
+            }
+            if inv {
+                staff_inv_z(&mut v);
+            } else {
+                staff_fwd_z(&mut v);
+            }
+            for i in 0..8 {
+                pos[pidx(base + i, t)] = v[i];
+            }
+        }
+    }
+}

@@ -1,11 +1,13 @@
-//! Library side of `n3file`: a streaming file container (SN3F v1) built on the experimental
-//! N3 0x1C AEAD (PMAC-SIV over the 1024-bit N3 block cipher). See FORMAT.md.
+//! Library side of `octavo-n4` (`n3file` is a compatibility alias): a streaming file container (SN4F v1) built on the experimental
+//! N4 0x1C AEAD (PMAC-SIV over the 1024-bit N4 block cipher), plus an optional path that
+//! seals and opens N4 0x22 (POLYVAL-SIV-SEG2) blobs. See FORMAT.md.
 //!
 //! **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
 pub mod format;
 pub mod fsio;
 pub mod policy;
+pub mod seg22;
 
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -46,7 +48,7 @@ impl std::fmt::Display for KeyError {
         match self {
             KeyError::Io(e) => write!(f, "{e}"),
             KeyError::Parse(s) => write!(f, "{s}"),
-            KeyError::Weak(s) => write!(f, "weak seed refused: {s} (see `n3file policy`; make a key with `n3file keygen`)"),
+            KeyError::Weak(s) => write!(f, "weak seed refused: {s} (see `octavo-n4 policy`; make a key with `octavo-n4 keygen`)"),
         }
     }
 }
@@ -116,3 +118,6 @@ pub fn seed_file_text(seed: &[u8; 128]) -> Zeroizing<Vec<u8>> {
     v.push(b'\n');
     v
 }
+
+mod app;
+pub use app::cli_main;

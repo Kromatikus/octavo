@@ -1,0 +1,15 @@
+   Compiling hull-lab v0.1.0 (/workspace/octavo_n4_review1/review_probes/lab)
+    Finished `release` profile [optimized] target(s) in 1.29s
+     Running tests/n4_witness.rs (target/release/build/hull-lab/6666f43ec85f5dee/out/n4_witness-6666f43ec85f5dee)
+
+running 6 tests
+test superbox_no_clustering ... ok
+test subspace_dies_at_bow ... ok
+test bow_sparse_transition_still_present ... ok
+test one_round_random_like ... ok
+test integral_mid_round_only ... ok
+test dl_weak_key_mid_round_only ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+EXIT:0

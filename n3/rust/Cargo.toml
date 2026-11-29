@@ -1,28 +1,36 @@
 [package]
-name = "octavo-n3-draft3"
+name = "octavo-n4"
 version = "0.1.0"
 edition = "2021"
-description = "Octavo N3 draft-3 block function (lab only, not for real secrets)"
+description = "Octavo N4 block cipher and AEAD modes (homemade; not for real secrets)"
 publish = false
 license = "MIT"
 
+[lib]
+name = "octavo_n4"
+path = "src/lib.rs"
+
 [features]
 default = []
-# Lab-only CLIs (n3draft, benches, dudect). n3aead stays in the default build.
+# Lab-only CLIs and benches (n4speed, n4speedcheck, n3aead, dudect, …).
+# The default build is the library only; the user CLI lives in ../cli.
 lab = []
 
 [dependencies]
 sha2 = "0.10"
 polyval = { version = "0.6", features = ["zeroize"] }
-zeroize = { version = "1", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
 
 [[bin]]
 name = "n3aead"
 path = "src/bin/n3aead.rs"
+required-features = ["lab"]
 
 [[bin]]
 name = "n3aeadpv"
 path = "src/bin/n3aeadpv.rs"
+required-features = ["lab"]
 
 [[bin]]
 name = "n3pvbench"
@@ -83,3 +91,50 @@ required-features = ["lab"]
 opt-level = 3
 lto = true
 codegen-units = 1
+
+[[bin]]
+name = "n3segbench"
+path = "src/bin/n3segbench.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n3segfmtbench"
+path = "src/bin/n3segfmtbench.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n3segfuzz"
+path = "src/bin/n3segfuzz.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n3slowdiag"
+path = "src/bin/n3slowdiag.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n3dudect_seg"
+path = "src/bin/n3dudect_seg.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n3attack2probe"
+path = "src/bin/n3attack2probe.rs"
+required-features = ["lab"]
+
+
+[[bin]]
+name = "n3dudect_sbox"
+path = "src/bin/n3dudect_sbox.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n4speed"
+path = "src/bin/n4speed.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "n4speedcheck"
+path = "src/bin/n4speedcheck.rs"
+required-features = ["lab"]
+
