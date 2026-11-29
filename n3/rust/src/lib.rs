@@ -19,6 +19,9 @@ mod benes_soft;
 mod fallback;
 pub mod aead;
 pub mod aead_pv;
+mod polyval_wide;
+#[doc(hidden)]
+pub mod pipe;
 pub mod aead_seg;
 pub mod aead_pvseg;
 #[cfg(feature = "lab")]

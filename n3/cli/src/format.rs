@@ -117,20 +117,6 @@ fn read_up_to<R: Read>(r: &mut R, n: usize) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Deterministic parallel map: contiguous slices per thread, results in input order.
-fn par_map<T: Sync, U: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    let t = threads.max(1).min(items.len().max(1));
-    if t <= 1 {
-        return items.iter().map(&f).collect();
-    }
-    let per = items.len().div_ceil(t);
-    let f = &f;
-    std::thread::scope(|s| {
-        let hs: Vec<_> = items.chunks(per).map(|c| s.spawn(move || c.iter().map(f).collect::<Vec<U>>())).collect();
-        hs.into_iter().flat_map(|h| h.join().expect("worker panicked")).collect()
-    })
-}
-
 /// A chunk (or record) with its index and final flag.
 struct Item {
     idx: u64,
@@ -150,6 +136,10 @@ struct Cutter<R> {
 impl<R: Read> Cutter<R> {
     fn new(r: R, unit: usize) -> Cutter<R> {
         Cutter { r, unit, next: None, idx: 0, done: false }
+    }
+    /// V2: one item at a time (same cut and final flag as `batch`).
+    fn next_item(&mut self) -> io::Result<Option<Item>> {
+        Ok(self.batch(1)?.pop())
     }
     fn batch(&mut self, max: usize) -> io::Result<Vec<Item>> {
         let mut out = Vec::new();
@@ -199,23 +189,28 @@ pub fn seal_stream<R: Read, W: Write + ?Sized>(
     w.write_all(&header)?;
     let mut cut = Cutter::new(r, chunk_size);
     let mut sum = Summary { chunks: 0, bytes: 0 };
-    loop {
-        let items = cut.batch(threads.max(1) * BATCH_PER_THREAD)?;
-        if items.is_empty() {
-            break;
-        }
-        let sealed = par_map(&items, threads, |it| {
+    // V2: persistent workers + in-order writer; at most 2 x BATCH_PER_THREAD x threads chunks in flight.
+    let threads = threads.max(1);
+    octavo_n4::pipe::run(
+        threads,
+        2 * BATCH_PER_THREAD * threads,
+        || cut.next_item().map_err(FileError::Io),
+        |mut it: Item| {
             let blob = aead.seal(&ctx.nonce(it.idx, it.fin), &ctx.ad(it.idx, it.fin), &it.data).expect("chunk within AEAD limits");
             debug_assert_eq!(blob[BLOB_HEADER_LEN - 1], AEAD_FORMAT);
-            blob
-        });
-        for (it, blob) in items.iter().zip(&sealed) {
+            let n = it.data.len();
+            zeroize::Zeroize::zeroize(&mut it.data);
+            (blob, n)
+        },
+        |(blob, n): (Vec<u8>, usize)| {
             // record = tag || ct (the blob's SPONGE_PREFIX||0x1C||nonce prefix is implied)
             w.write_all(&blob[BLOB_HEADER_LEN + AEAD_NONCE_LEN..])?;
             sum.chunks += 1;
-            sum.bytes += it.data.len() as u64;
-        }
-    }
+            sum.bytes += n as u64;
+            Ok(())
+        },
+        || FileError::Format("internal error: a worker thread panicked".into()),
+    )?;
     Ok(sum)
 }
 
@@ -233,12 +228,12 @@ pub fn open_stream<R: Read, W: Write + ?Sized>(aead: &Aead, mut r: R, w: &mut W,
     let ctx = Ctx::new(header, user_ad);
     let mut cut = Cutter::new(r, TAG_LEN + chunk_size);
     let mut sum = Summary { chunks: 0, bytes: 0 };
-    loop {
-        let items = cut.batch(threads.max(1) * BATCH_PER_THREAD)?;
-        if items.is_empty() {
-            break;
-        }
-        let opened = par_map(&items, threads, |it| {
+    let threads = threads.max(1);
+    octavo_n4::pipe::run(
+        threads,
+        2 * BATCH_PER_THREAD * threads,
+        || cut.next_item().map_err(FileError::Io),
+        |it: Item| {
             if it.data.len() < TAG_LEN {
                 return Err(FileError::Format(format!("chunk {} is shorter than its 32-byte tag (truncated)", it.idx)));
             }
@@ -248,14 +243,16 @@ pub fn open_stream<R: Read, W: Write + ?Sized>(aead: &Aead, mut r: R, w: &mut W,
             blob.extend_from_slice(&ctx.nonce(it.idx, it.fin));
             blob.extend_from_slice(&it.data);
             aead.open(&ctx.ad(it.idx, it.fin), &blob).map_err(|_| FileError::Auth(it.idx))
-        });
-        for pt in opened {
+        },
+        |pt: Result<Vec<u8>, FileError>| {
             let pt = pt?;
             w.write_all(&pt)?;
             sum.chunks += 1;
             sum.bytes += pt.len() as u64;
-        }
-    }
+            Ok(())
+        },
+        || FileError::Format("internal error: a worker thread panicked".into()),
+    )?;
     Ok(sum)
 }
 

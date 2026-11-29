@@ -1,0 +1,9 @@
+CLI 1g (1024 MiB) cycles=2 trials=5 (MiB/s, median per cycle)
+  seal sn4f base             276.6   362.1
+  seal sn4f combined1        618.6   646.6   vs base: +101.1% [+78.6..+123.6]
+  open sn4f base             346.5   352.0
+  open sn4f combined1        645.5   661.9   vs base: +87.2% [+86.3..+88.0]
+  seal 0x22 base             276.1   252.2
+  seal 0x22 combined1        828.3   694.2   vs base: +187.6% [+175.2..+200.0]
+  open 0x22 base             343.3   312.3
+  open 0x22 combined1        858.5   838.8   vs base: +159.3% [+150.1..+168.6]

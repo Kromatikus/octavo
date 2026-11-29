@@ -138,3 +138,8 @@ name = "n4speedcheck"
 path = "src/bin/n4speedcheck.rs"
 required-features = ["lab"]
 
+
+[[bin]]
+name = "n4speed2"
+path = "src/bin/n4speed2.rs"
+required-features = ["lab"]

@@ -13,6 +13,9 @@ use std::process::ExitCode;
 
 const BANNER: &str = "WARNING: Octavo (N4 draft) is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.";
 const IO_BUF: usize = 1 << 20;
+/// V4: file-output BufWriter capacity. Records (tag + 64 KiB chunk) are larger, so they go
+/// straight to the file (one copy); small writes still coalesce.
+const OUT_BUF: usize = 64 << 10;
 
 fn prog() -> String {
     std::env::args_os()
@@ -204,7 +207,7 @@ fn open_input(c: &Common) -> Result<Box<dyn Read>, ExitCode> {
     }
     let p = c.input.as_ref().unwrap();
     match File::open(p) {
-        Ok(f) => Ok(Box::new(BufReader::with_capacity(IO_BUF, f))),
+        Ok(f) => Ok(fsio::input_reader(f)),
         Err(e) => Err(fail(format!("cannot open {}: {e}", p.display()))),
     }
 }
@@ -246,7 +249,10 @@ fn run_to(c: &Common, to_stdout: bool, job: &mut Job) -> ExitCode {
         Err(code) => return code,
     };
     let r = {
-        let mut w = BufWriter::with_capacity(IO_BUF, &mut t.file);
+        // V4: a helper thread starts writeback of each finished 8 MiB window, so the fsync in
+        // `publish` has little left to do (durability unchanged: publish still fsyncs first).
+        let mut wb = fsio::WritebackWriter::new(&mut t.file);
+        let mut w = BufWriter::with_capacity(OUT_BUF, &mut wb);
         match job(&mut w) {
             Ok(s) => w.flush().map(|_| s).map_err(FileError::Io),
             Err(e) => Err(e),
@@ -346,7 +352,10 @@ fn run_0x22_open(c: &Common, to_stdout: bool, job: &mut Job) -> ExitCode {
         Err(e) => return fail(format!("cannot create a temporary plaintext file: {e}")),
     };
     let r = {
-        let mut w = BufWriter::with_capacity(IO_BUF, &mut t.file);
+        // V4: a helper thread starts writeback of each finished 8 MiB window, so the fsync in
+        // `publish` has little left to do (durability unchanged: publish still fsyncs first).
+        let mut wb = fsio::WritebackWriter::new(&mut t.file);
+        let mut w = BufWriter::with_capacity(OUT_BUF, &mut wb);
         match job(&mut w) {
             Ok(s) => w.flush().map(|_| s).map_err(FileError::Io),
             Err(e) => Err(e),
@@ -507,7 +516,7 @@ fn run_open(a: OpenArgs) -> ExitCode {
             prog()
         );
     }
-    let mut file = BufReader::with_capacity(IO_BUF, file);
+    let mut file = fsio::input_reader(file);
     run_to(c, to_stdout, &mut |w| {
         let aead = Aead::new(&seed).with_threads(1);
         format::open_stream(&aead, &mut file, w, &ad, threads)

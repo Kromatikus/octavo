@@ -68,6 +68,36 @@ seal with a **fresh** N4 seed and nonce, check the round-trip, then delete
 intermediates carefully. Do not reuse the public N2 demo seed or an N2 32/64-byte
 app key. See [MIGRATION.md](MIGRATION.md) for the older N2 → N3 notes.
 
+## Performance (n4-v1.1.0 speed build)
+
+Output is byte-identical to n4-v1.0.0 (commit `376ac7c`): same blobs, same files, same
+KATs. Only scheduling, I/O and the POLYVAL kernel changed. CLI end to end on one 8-core
+AVX-512/GFNI box, including writing and fsyncing the output file; paired back-to-back runs,
+2 cycles x 5-run medians (full logs in `docs/history/speed_lab2_results/`):
+
+| CLI operation | v1.0.0 | v1.1.0 (256 MiB) | v1.1.0 (1 GiB) |
+|---|---|---|---|
+| seal, SN4F (default) | ~300 MiB/s | ~585 MiB/s (+91%) | ~630 MiB/s (+101%) |
+| open, SN4F | ~290-350 MiB/s | ~580 MiB/s (+102%) | ~650 MiB/s (+87%) |
+| seal, `--format 0x22` | ~240-275 MiB/s | ~720 MiB/s (+200%) | ~760 MiB/s (+188%) |
+| open, 0x22 | ~280-340 MiB/s | ~730 MiB/s (+235%) | ~850 MiB/s (+159%) |
+
+What changed:
+- **All cores busy.** One worker pool per file (`rust/src/pipe.rs`); the main thread reads and
+  writes in order while workers seal/open chunks. At most a fixed number of chunks are in
+  flight, so memory stays flat (0x22 at 1 GiB: about 7-9 MB peak RSS).
+- **Background writeback.** A helper thread asks the kernel to start writing each finished
+  8 MiB of the private temp file, so the final fsync is short. Durability is unchanged: the
+  file is still fsynced before it is published.
+- **Fewer copies.** Unbuffered file input and a 64 KiB output buffer, so chunk-sized
+  records go straight to and from the file.
+- **Wide POLYVAL** for 0x1E/0x22 (`rust/src/polyval_wide.rs`): AVX-512 VPCLMULQDQ 16 blocks
+  per step, AVX2 8, PCLMUL 4, else the RustCrypto `polyval` crate. 64 KiB on one core:
+  22.3 GB/s vs 2.1 GB/s for the crate. 0x1C (PMAC) does not use POLYVAL.
+
+Tried and rejected (no gain): fused S2+tie pass, mmap input, inline writeback hints.
+Numbers are from one machine; expect different absolute speeds elsewhere.
+
 ## What it is
 
 - **Block cipher.** 128-byte blocks, 1024-bit seed, 16-byte nonce, 16 rounds

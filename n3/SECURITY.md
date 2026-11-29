@@ -89,6 +89,28 @@ proof of constant-time behavior on every CPU or every future change.
 
 The Python reference is not constant-time and is not for production use.
 
+### POLYVAL kernels (n4-v1.1.0)
+
+`rust/src/polyval_wide.rs` computes POLYVAL with carry-less multiply (AVX-512 or AVX2
+VPCLMULQDQ, or PCLMULQDQ) and one aggregated reduction per group of blocks; without those
+instructions it uses the RustCrypto `polyval` crate. There are no secret-dependent branches
+or table indices; key powers and state are wiped before return and the callers keep their
+stack scrub. Every kernel is unit-tested to give the same output as the crate.
+
+Timing (dudect, `n3dudect_pv` on 0x1E, one thread, 15-20 s per run, |t| > 4.5 = flag):
+- AVX-512 kernel (default here): 64 KiB seal 2.21, open 2.19; 4 KiB seal 0.80, open 1.35 on
+  the first pass.
+- AVX2 and PCLMUL kernels, forced on the AVX-512 box with the lab-only `OCTAVO_PV_KIND`:
+  64 KiB 1.41-3.28 (no flag).
+- 4 KiB runs are **not** a clean pass: across repeats every kernel, and also the unchanged
+  v1.0.0 build with the original crate, sometimes went over 4.5 (up to 17) and sometimes
+  stayed under 2. Mean gaps were 2-5 cycles out of ~107,000. We read this as noise on this
+  VM, since there was no kernel-specific pattern, but it is not proof.
+- Timing on real CPUs **without** AVX-512 (where AVX2 or PCLMUL is picked) was not measured.
+
+The CLI's worker pool and writeback thread change scheduling only, not the cipher or
+AEAD math.
+
 ## What is not claimed
 
 - Security if the N4 block cipher is not a good PRP / strong-PRP.

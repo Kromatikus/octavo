@@ -1,83 +1,52 @@
-# octavo_n4_002 — polished N4 freeze
+# octavo_n4_003 — N4 speed build freeze (n4-v1.1.0)
 
-**Date:** Sunday, November 29, 2026, 2:09 PM ET (America/New_York)  
-**Path:** `/workspace/octavo_n4_002`  
-**Source:** `/workspace/octavo_n4_polish1`, itself a copy of `/workspace/octavo_n4_stream1`
-(combined N4 plus streaming 0x22). Frozen `/workspace/octavo_n4_001` and older
-work folders were not modified. Local box only: no git push, no posting, no
-CloudAgent.
+**Date:** Sunday, November 29, 2026, about 6:00 PM ET (America/New_York)
+**Path:** `/workspace/octavo_n4_003` (read-only after freeze)
+**Source:** `/workspace/octavo_n4_speed2/variants/combined1`, which started as `git archive 376ac7c n3/`
+(the pushed n4-v1.0.0 tree). Frozen `octavo_n4_001`, `octavo_n4_002`, older work folders and
+the pushed repo clones were not modified. Local box only: no git push, no posting, no CloudAgent.
+The previous snapshot note (002) is in `docs/history/SNAPSHOT_n4_002.md`.
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-## What this freeze contains
+## What changed vs n4-v1.0.0 (`376ac7c`)
 
-The cipher's block and AEAD outputs are byte-identical to `octavo_n4_001`.
-This snapshot adds user-facing polish and the streaming 0x22 path:
+Cipher, AEAD and file outputs are **byte-identical**. Speed only:
+- `rust/src/pipe.rs`: bounded, ordered worker pool used by the CLI (SN4F) and the 0x22 streaming seal/open.
+- `cli/src/fsio.rs`, `cli/src/app.rs`: helper-thread writeback of the private temp output (fsync before
+  publish unchanged), unbuffered file input, 64 KiB output buffer.
+- `rust/src/polyval_wide.rs`: AVX-512 / AVX2 VPCLMULQDQ and PCLMUL POLYVAL with aggregated reduction;
+  RustCrypto `polyval` fallback. Lab-only knob `OCTAVO_PV_KIND` (only with `--features lab`).
+- Lab bench `rust/src/bin/n4speed2.rs` (`--features lab`), tools in `tools/speed_lab2/`, results in
+  `docs/history/speed_lab2_results/`, notes in `CHANGES_n4-v1.1.0.md`, README "Performance", SECURITY.md.
+- No runtime environment knobs were added to the default build (pre-existing `OCTAVO_N3_BACKEND`
+  and `OCTAVO_N4_ROOT` are unchanged).
 
-- M1 fix (N3-era SN3F/ / SN3C/ refused with a clear format error), already
-  in the 001 line and kept
-- Review fixes (SM d=0 checks, n3file/octavo-n4 `--format 0x22`, MDS /
-  invariant / super-box probes, AEAD argument, 0x22 KATs)
-- Speed wins: leaner chord multiplies and idle-lane overlap
-  (AVX-512 128-block +11.1%, AEAD T1 +4.0%, portable AEAD T1 +10.8% versus
-  `octavo_n4_001`, measured in `octavo_n4_combined1`)
-- Streaming 0x22 in the CLI: no 1 GiB cap, all-or-nothing open, byte-identical
-  to the in-memory sealer; 5 GiB checks in `octavo_n4_stream1`
-- Music tool accepts N4 blobs (SN4C/ 0x1C / 0x1E / 0x22 and SN4F/)
-- Single CLI `octavo-n4` (`n3file` is a compatibility alias), with
-  keygen, check-key, seal, open, policy, and music
-- Docs in one place: `SPEC.md`, `README.md`, `SECURITY.md`, `LINER_NOTES.md`,
-  `ATTACKS.md`; older lab reports in `docs/history/`
-- Slow Python block reference `python/octavo_n4.py` plus `test_octavo_n4.py`
-- Packaging: `LICENSE` (MIT), `pyproject.toml`, `tools/verify.sh`,
-  `appready_verification/`
-- Lab / bench / probe binaries gated behind the rust crate's `lab` feature;
-  the default rust build is the library only
+## Verification (copy in `/workspace/octavo_n4_003_verify`, `tools/verify.sh`, RUSTFLAGS=-D warnings)
 
-KDF labels and wire constants that still say `SN3` (for example
-`SN3F/nonce`, `SN3C/AEAD-MAC`, `SEG3-KDF`) were left unchanged so outputs
-stay identical.
+- VERIFY OK; zero `warning:` lines in debug and release build logs.
+- Rust lib tests 134 passed / 1 ignored (bench); CLI cargo tests incl. 0x22 streaming KATs ok;
+  `cli_test.sh` 93/0 for `n3file` and `octavo-n4`; music tests ok; Python reference 42/0.
+- Identity: `n4speedcheck 24 16` checked=7684 mismatches=0.
+- Golden CLI outputs vs n4-v1.0.0: 360/360 identical (SN4F 65536/4096/128 and 0x22 32K/64K/256K,
+  1/3/8 threads, fixed test nonce).
+- `appready_verification/SUMMARY.txt` is the summary from that verify run.
 
-## Identity
+## Speed (8-core AVX-512/GFNI box, CLI incl. fsync, paired 2 cycles x 5)
 
-`n4speedcheck 24 16`: 7,684 checks, 0 mismatches (all supported backends
-versus the constant-time reference, batches of 3/64/128, decrypt
-round-trip, plus a 200-block+ 0x1C AEAD seal). Official KATs, including
-`vectors/aead_pvseg22_kats.txt`, match. Streaming 0x22 seal output matches
-the in-memory sealer (CLI cargo tests).
+256 MiB: SN4F seal +91% (~585 MiB/s), open +102% (~580); 0x22 seal +200% (~720), open +235% (~730).
+1 GiB: SN4F seal +101% (~630), open +87% (~650); 0x22 seal +188% (~760), open +159% (~850).
+0x22 peak RSS at 1 GiB about 7-9 MB.
 
-## Tests (rustc 1.100.0, RUSTFLAGS=-D warnings, zero build warnings)
+## Timing check (see SECURITY.md)
 
-Recorded in `appready_verification/` on this source tree, 2:03–2:07 PM ET:
+AVX-512 POLYVAL kernel 64 KiB |t| <= 2.21; AVX2/PCLMUL forced 64 KiB |t| 1.41-3.28. 4 KiB runs were
+noise-limited on this VM (every kernel, including the unchanged v1.0.0 build, sometimes exceeded 4.5).
+Timing on real non-AVX-512 CPUs was not measured.
 
-- rust default: 131 lib + 6 integration (`n4_attack_regress`) + 1 doctest
-- rust `--features lab`: 133 lib + 6 integration + 1 doctest
-- CLI cargo tests: 8 format + 11 seg22
-- `cli_test.sh`: 93 passed on `n3file` and 93 passed on `octavo-n4`
-- music: 30,634 checks; N4 vector 0 is
-  `E5 G4 E5 G4- C4 G5 G5 D4- E4 A5- E5- A5- E5 A5 E5 E5-`
-- Python reference: 42 checks, 0 failed (block KATs + 0x1C AEAD reference)
+## Manifest
 
-## Speeds (from earlier labs; not re-benchmarked at freeze time)
+`MANIFEST.sha256` lists the SHA-256 of every file in this snapshot except `MANIFEST.sha256` and
+`SNAPSHOT.md`. Check with: `cd /workspace/octavo_n4_003 && sha256sum -c MANIFEST.sha256`.
 
-From `octavo_n4_combined1` versus frozen `octavo_n4_001`, paired medians:
-
-- AVX-512, 128-block encrypt: 239.00 → 265.44 MB/s (**+11.1%**)
-- AVX-512 AEAD, 4 MiB, one thread: 111.31 → 115.73 MB/s (**+4.0%**)
-- portable AEAD, 4 MiB, one thread: 0.94 → 1.04 MB/s (**+10.8%**)
-
-From `octavo_n4_stream1`, 5 GiB patterned file, `-j 8 --chunk-size 65536`
-(includes disk I/O; peak RSS about 9–11 MiB):
-
-- 0x22 seal 222.3 MB/s (10.7 MiB RSS); open 272.4 MB/s (9.0 MiB)
-- SN4F / 0x1C seal 390.7 MB/s (11.0 MiB); open 400.8 MB/s (11.5 MiB)
-
-## Timing check (from `octavo_n4_ct002`, cipher unchanged)
-
-dudect on an idle machine, 20 s per target, flag if uncropped |t| > 4.5.
-Maximum uncropped |t| on the constant-time targets was **1.585** (portable
-decrypt). All under 4.5. The leaky control flagged as expected.
-
-## Honest line
-
-Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
+Files in manifest: 208. SHA-256 of MANIFEST.sha256: `114fdf35568869d9b9fdc33e0663c7a36a8ac6283a7186e7f504ec5f3148fbed`.

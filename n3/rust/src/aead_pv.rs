@@ -154,9 +154,7 @@ fn dot_pow(h: &[u8; 16], mut k: u64) -> [u8; 16] {
 }
 
 fn polyval_seg(key: &[u8; 16], data: &[u8]) -> [u8; 16] {
-    let mut p = Polyval::new(key.into());
-    p.update_padded(data);
-    let out = p.finalize().into();
+    let out = crate::polyval_wide::polyval_parts(key, &[data]);
     scrub_stack();
     out
 }
@@ -230,11 +228,7 @@ impl AeadPv {
     fn polyval(&self, key: &[u8; 16], ad: &[u8], msg: &[u8]) -> [u8; 16] {
         let t = self.eff_threads(msg.len());
         if t <= 1 {
-            let mut p = Polyval::new(key.into());
-            p.update_padded(ad);
-            p.update_padded(msg);
-            p.update_padded(&len_block(ad.len(), msg.len()));
-            let out = p.finalize().into();
+            let out = crate::polyval_wide::polyval_parts(key, &[ad, msg, &len_block(ad.len(), msg.len())]);
             scrub_stack();
             return out;
         }

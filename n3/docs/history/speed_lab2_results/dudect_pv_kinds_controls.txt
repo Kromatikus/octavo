@@ -1,0 +1,16 @@
+== kind=default seal 4096
+crop<=p80   n0=   195346 n1=   195583 mean0=  107277.7 mean1=  107277.7 t=-0.01
+crop<=p50   n0=   136634 n1=   136500 mean0=  106611.1 mean1=  106613.8 t=-7.11
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=434000 max|t|=7.11 => EVIDENCE OF LEAK
+== kind=crate seal 4096
+crop<=p80   n0=   166951 n1=   167734 mean0=  110672.7 mean1=  110672.6 t=+0.05
+crop<=p50   n0=   106988 n1=   108201 mean0=  110447.9 mean1=  110445.9 t=+4.94
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=422000 max|t|=4.94 => EVIDENCE OF LEAK
+== kind=avx2 seal 4096
+crop<=p80   n0=   167756 n1=   168423 mean0=  106848.2 mean1=  106848.3 t=-0.03
+crop<=p50   n0=   118477 n1=   119302 mean0=  106640.7 mean1=  106640.2 t=+1.35
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=434000 max|t|=1.65 => no evidence of leak
+== kind=clmul seal 4096
+crop<=p80   n0=   159279 n1=   158902 mean0=  107503.1 mean1=  107506.9 t=-2.61
+crop<=p50   n0=    88818 n1=    81826 mean0=  107306.4 mean1=  107311.9 t=-15.28
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=432000 max|t|=15.28 => EVIDENCE OF LEAK

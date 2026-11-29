@@ -1,0 +1,16 @@
+== seal 1e len=4096
+crop<=p80   n0=   191308 n1=   191493 mean0=  114519.7 mean1=  114500.8 t=+0.51
+crop<=p50   n0=   185263 n1=   185470 mean0=  113373.0 mean1=  113355.6 t=+0.55
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=396000 max|t|=0.80 => no evidence of leak
+== seal 1e len=65536
+crop<=p80   n0=    16357 n1=    16544 mean0=  692830.2 mean1=  692734.7 t=+2.21
+crop<=p50   n0=     9875 n1=    10124 mean0=  690313.5 mean1=  690289.0 t=+1.47
+variant=1e mode=seal threads=1 msg=65536 backend=avx512gfni measurements=62600 max|t|=2.21 => no evidence of leak
+== open 1e len=4096
+crop<=p80   n0=   161454 n1=   161326 mean0=  111430.4 mean1=  111411.9 t=+0.92
+crop<=p50   n0=   121385 n1=   121554 mean0=  108825.4 mean1=  108814.3 t=+0.70
+variant=1e mode=open threads=1 msg=4096 backend=avx512gfni measurements=402000 max|t|=1.35 => no evidence of leak
+== open 1e len=65536
+crop<=p80   n0=    22986 n1=    23109 mean0=  692602.3 mean1=  692604.2 t=-0.07
+crop<=p50   n0=    15223 n1=    15151 mean0=  690898.1 mean1=  690869.2 t=+2.19
+variant=1e mode=open threads=1 msg=65536 backend=avx512gfni measurements=66000 max|t|=2.19 => no evidence of leak

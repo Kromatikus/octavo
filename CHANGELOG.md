@@ -5,6 +5,32 @@ list of every historical revision; those remain in [README.md](README.md).
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## 2026-11-29 — n4-v1.1.0 (N4 speed build)
+
+- **N4 is about 2x to 2.9x faster in the CLI, with byte-identical output.** Every
+  blob and file matches n4-v1.0.0: all test vectors, the 7,684-case identity check,
+  and 360 saved CLI outputs (SN4F and 0x22, several chunk sizes and thread counts).
+  The tree under [`n3/`](n3/) is now the speed build, frozen as `octavo_n4_003`.
+- The CLI and the 0x22 streaming path now keep all cores busy with one worker pool
+  per file, with a fixed cap on chunks in flight, so memory stays flat. Before, each
+  batch was read, encrypted and written one after another, using about half the cores.
+- Output files are written back to disk in the background while encryption runs; the
+  file is still fsynced before it appears. File input is unbuffered, and the output
+  buffer is 64 KiB.
+- POLYVAL (0x1E and 0x22) uses wide carry-less multiply kernels (AVX-512, AVX2 or
+  PCLMUL) with the RustCrypto crate as fallback: about 10x faster on its own.
+- On the lab machine (8 cores, AVX-512, 1 GiB file, including fsync): SN4F seal about
+  630 MiB/s (+101%), open about 650 MiB/s (+87%); 0x22 seal about 760 MiB/s (+188%),
+  open about 850 MiB/s (+159%). Details in [n3/README.md](n3/README.md) and
+  [n3/CHANGES_n4-v1.1.0.md](n3/CHANGES_n4-v1.1.0.md).
+- [n3/SECURITY.md](n3/SECURITY.md) lists the POLYVAL kernel timing results. The 64 KiB
+  runs were clean. The 4 KiB runs were noisy on the lab VM, flagging the unchanged
+  v1.0.0 build just as often. Timing on CPUs without AVX-512 was not measured.
+- Tried and dropped: a fused S-box + tie pass, memory-mapped input, and inline
+  writeback hints (no gain).
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## 2026-11-29
 
 - **N4 is now the primary version** of Octavo in this repository. The N4 tree

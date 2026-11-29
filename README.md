@@ -195,11 +195,15 @@ this repository yet; please run the tests locally.
 
 ## Status
 
-**N4** is the primary version, frozen as `octavo_n4_002` and checked in under
-[`n3/`](n3/). Cipher output is byte-identical to `octavo_n4_001`. On the lab
-machine (Sapphire Rapids class), the polished combined build ran at about
-265 MB/s (AVX-512, 128 blocks) and about 116 MB/s (AVX-512 AEAD, one thread),
-and the 0x22 CLI streamed a 5 GiB file with about 10 MiB of memory.
+**N4** is the primary version: n4-v1.1.0, the speed build frozen as `octavo_n4_003`
+and checked in under [`n3/`](n3/). Cipher, AEAD and file output are byte-identical to
+n4-v1.0.0 (`octavo_n4_002`) and to `octavo_n4_001`. On the lab machine (8 cores,
+AVX-512/GFNI), the `octavo-n4` CLI on a 1 GiB file, including writing and fsyncing the
+output, ran at about 630 MiB/s seal and 650 MiB/s open for the default SN4F format, and
+about 760 MiB/s seal and 850 MiB/s open for streaming 0x22 — roughly 2x to 2.9x
+n4-v1.0.0, which used only about half the cores. The block cipher itself runs at about
+265 MB/s per core (AVX-512, 128 blocks), and 0x22 streaming uses under 10 MB of memory.
+See [n3/README.md](n3/README.md) ("Performance").
 
 **N2** remains available as legacy. Current N2 Python revision:
 **rehearsal-honest2** (2026-11-15). `sneak_n2.py` SHA-256

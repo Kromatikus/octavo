@@ -172,3 +172,69 @@ pub fn write_new_secret(p: &Path, data: &[u8]) -> io::Result<()> {
     t.file.write_all(data)?;
     t.publish(p, false)
 }
+
+// ---- Speed lab 2 (V4, adopted parts): input/output I/O ----
+
+/// Input file reader: unbuffered `File` (chunk-sized reads go straight into each chunk buffer,
+/// one copy instead of two through a BufReader).
+pub fn input_reader(f: File) -> Box<dyn Read> {
+    Box::new(f)
+}
+
+/// `Write` to a file that starts kernel writeback (SYNC_FILE_RANGE_WRITE, asynchronous) for each
+/// completed 8 MiB window, so the final fsync in `publish` has little left to flush. Durability is
+/// unchanged: `publish` still fsyncs before the file appears.
+pub struct WritebackWriter<'a> {
+    f: &'a mut File,
+    written: u64,
+    kicked: u64,
+    helper: Option<(std::sync::mpsc::Sender<(u64, u64)>, std::thread::JoinHandle<()>)>,
+}
+const WB_WINDOW: u64 = 8 << 20;
+impl<'a> WritebackWriter<'a> {
+    pub fn new(f: &'a mut File) -> Self {
+        let start = std::io::Seek::stream_position(f).unwrap_or(0);
+        let helper = {
+            let fd = f.as_raw_fd();
+            let (tx, rx) = std::sync::mpsc::channel::<(u64, u64)>();
+            // If the helper cannot start, no hint is issued (publish still fsyncs).
+            std::thread::Builder::new()
+                .name("octavo-writeback".into())
+                .spawn(move || {
+                    for (off, len) in rx {
+                        // SAFETY: the fd outlives this thread (joined in Drop before the borrow ends).
+                        unsafe { libc::sync_file_range(fd, off as libc::off64_t, len as libc::off64_t, libc::SYNC_FILE_RANGE_WRITE) };
+                    }
+                })
+                .ok()
+                .map(|h| (tx, h))
+        };
+        WritebackWriter { f, written: start, kicked: start, helper }
+    }
+}
+impl std::io::Write for WritebackWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.f.write(buf)?;
+        self.written += n as u64;
+        if self.written - self.kicked >= WB_WINDOW {
+            // Inline sync_file_range measured slower (it can block on the request queue);
+            // without the helper thread the hint is simply skipped.
+            if let Some((tx, _)) = &self.helper {
+                let _ = tx.send((self.kicked, self.written - self.kicked));
+            }
+            self.kicked = self.written;
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.f.flush()
+    }
+}
+impl Drop for WritebackWriter<'_> {
+    fn drop(&mut self) {
+        if let Some((tx, h)) = self.helper.take() {
+            drop(tx);
+            let _ = h.join();
+        }
+    }
+}

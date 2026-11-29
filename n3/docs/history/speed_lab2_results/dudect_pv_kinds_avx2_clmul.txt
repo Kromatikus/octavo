@@ -1,0 +1,16 @@
+== kind=avx2 seal 1e len=4096
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=420000 max|t|=11.04 => EVIDENCE OF LEAK
+== kind=avx2 seal 1e len=65536
+variant=1e mode=seal threads=1 msg=65536 backend=avx512gfni measurements=63800 max|t|=3.28 => no evidence of leak
+== kind=avx2 open 1e len=4096
+variant=1e mode=open threads=1 msg=4096 backend=avx512gfni measurements=420000 max|t|=8.04 => EVIDENCE OF LEAK
+== kind=avx2 open 1e len=65536
+variant=1e mode=open threads=1 msg=65536 backend=avx512gfni measurements=66600 max|t|=2.16 => no evidence of leak
+== kind=clmul seal 1e len=4096
+variant=1e mode=seal threads=1 msg=4096 backend=avx512gfni measurements=420000 max|t|=8.46 => EVIDENCE OF LEAK
+== kind=clmul seal 1e len=65536
+variant=1e mode=seal threads=1 msg=65536 backend=avx512gfni measurements=65600 max|t|=1.47 => no evidence of leak
+== kind=clmul open 1e len=4096
+variant=1e mode=open threads=1 msg=4096 backend=avx512gfni measurements=426000 max|t|=13.12 => EVIDENCE OF LEAK
+== kind=clmul open 1e len=65536
+variant=1e mode=open threads=1 msg=65536 backend=avx512gfni measurements=66000 max|t|=1.41 => no evidence of leak

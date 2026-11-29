@@ -23,7 +23,7 @@
 //! Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
 use super::{
-    ad_digest, fin_bind, seg_bind, seg_size, AeadPvSeg, BatchStatus, Job, BATCH_SEGS_PER_THREAD,
+    ad_digest, fin_bind, seg_bind, seg_size, AeadPvSeg, Job, BATCH_SEGS_PER_THREAD,
     HEADER_LEN, MAX_THREADS, MIN_BLOB_LEN, PVS_FORMAT, TRAILER_LEN,
 };
 #[cfg(test)]
@@ -136,7 +136,6 @@ impl AeadPvSeg {
     ) -> Result<StreamSummary, StreamError> {
         let seg = seg_size(code)?;
         let threads = threads.clamp(1, MAX_THREADS);
-        let batch_n = (BATCH_SEGS_PER_THREAD * threads).max(1);
         let mut hdr = [0u8; HEADER_LEN];
         hdr[..5].copy_from_slice(SPONGE_PREFIX);
         hdr[5] = PVS_FORMAT;
@@ -147,151 +146,79 @@ impl AeadPvSeg {
         let mut tags = Vec::new();
         let mut msg_len: u64 = 0;
         let mut nseg: u64 = 0;
-        let mut pending: Vec<Vec<u8>> = Vec::with_capacity(batch_n);
-
-        let mut cur = vec![0u8; seg];
+        // V2: one persistent worker pool for the whole stream; the calling thread reads
+        // (one-segment lookahead for the last flag) and writes in order while workers seal.
+        // In flight: at most `depth` segments (bounded memory).
+        let depth = (BATCH_SEGS_PER_THREAD * 2 * threads).max(2);
+        let mut cur = Zeroizing::new(vec![0u8; seg]);
         let mut cur_n = read_upto(&mut input, &mut cur)?;
-
-        if cur_n == 0 {
-            if tag_list_would_exceed(1) {
-                return Err(StreamError::Aead(AeadError::TooLong));
-            }
-            self.seal_one(&hdr, &adh, 0, true, &[], output, &mut tags)?;
-            nseg = 1;
-        } else {
-            loop {
-                if tag_list_would_exceed(nseg + pending.len() as u64 + 1) {
+        let mut idx: u64 = 0;
+        let mut done = false;
+        let (hdr_r, adh_r) = (&hdr, &adh);
+        let r = crate::pipe::run(
+            threads,
+            depth,
+            || -> Result<Option<(u64, bool, Vec<u8>)>, StreamError> {
+                if done {
+                    return Ok(None);
+                }
+                if tag_list_would_exceed(idx + 1) {
                     return Err(StreamError::Aead(AeadError::TooLong));
                 }
-                if cur_n < seg {
-                    if !pending.is_empty() {
-                        let count = pending.len() as u64;
-                        self.seal_non_last_batch(&hdr, &adh, nseg, &mut pending, threads, output, &mut tags)?;
-                        nseg += count;
+                let (last, n) = if cur_n < seg {
+                    (true, cur_n)
+                } else {
+                    // Full segment: peek the next one to learn whether this is last.
+                    let mut next = Zeroizing::new(vec![0u8; seg]);
+                    let next_n = read_upto(&mut input, &mut next)?;
+                    if next_n == 0 {
+                        (true, seg)
+                    } else {
+                        let mut o = vec![0u8; TAG_LEN + seg];
+                        o[TAG_LEN..].copy_from_slice(&cur[..seg]);
+                        cur = next;
+                        cur_n = next_n;
+                        msg_len = msg_len.checked_add(seg as u64).ok_or(AeadError::TooLong)?;
+                        let i = idx;
+                        idx += 1;
+                        return Ok(Some((i, false, o)));
                     }
-                    self.seal_one(&hdr, &adh, nseg, true, &cur[..cur_n], output, &mut tags)?;
-                    msg_len = msg_len.checked_add(cur_n as u64).ok_or(AeadError::TooLong)?;
-                    nseg += 1;
-                    cur[..cur_n].zeroize();
-                    break;
-                }
-                // Full segment: peek the next one to learn whether this is last.
-                let mut next = vec![0u8; seg];
-                let next_n = read_upto(&mut input, &mut next)?;
-                if next_n == 0 {
-                    if !pending.is_empty() {
-                        let count = pending.len() as u64;
-                        self.seal_non_last_batch(&hdr, &adh, nseg, &mut pending, threads, output, &mut tags)?;
-                        nseg += count;
-                    }
-                    self.seal_one(&hdr, &adh, nseg, true, &cur[..seg], output, &mut tags)?;
-                    msg_len = msg_len.checked_add(seg as u64).ok_or(AeadError::TooLong)?;
-                    nseg += 1;
-                    cur.zeroize();
-                    break;
-                }
-                // `cur` is a full non-last segment.
-                let mut owned = vec![0u8; seg];
-                owned.copy_from_slice(&cur[..seg]);
-                pending.push(owned);
+                };
+                let mut o = vec![0u8; TAG_LEN + n];
+                o[TAG_LEN..].copy_from_slice(&cur[..n]);
                 cur.zeroize();
-                cur = next;
-                cur_n = next_n;
-                msg_len = msg_len.checked_add(seg as u64).ok_or(AeadError::TooLong)?;
-                if pending.len() >= batch_n {
-                    let count = pending.len() as u64;
-                    self.seal_non_last_batch(&hdr, &adh, nseg, &mut pending, threads, output, &mut tags)?;
-                    nseg += count;
+                msg_len = msg_len.checked_add(n as u64).ok_or(AeadError::TooLong)?;
+                done = true;
+                let i = idx;
+                idx += 1;
+                debug_assert!(last);
+                Ok(Some((i, last, o)))
+            },
+            |(i, last, mut o): (u64, bool, Vec<u8>)| {
+                self.seal_prepared(hdr_r, adh_r, i, last, &mut o);
+                o
+            },
+            |mut o: Vec<u8>| -> Result<(), StreamError> {
+                if let Err(e) = output.write_all(&o) {
+                    o.zeroize();
+                    return Err(StreamError::Io(e));
                 }
-            }
+                tags.extend_from_slice(&o[..TAG_LEN]);
+                nseg += 1;
+                o.zeroize();
+                Ok(())
+            },
+            || StreamError::Aead(AeadError::Internal),
+        );
+        if let Err(e) = r {
+            tags.zeroize();
+            return Err(e);
         }
-
         let (fa, fnn) = fin_bind(&hdr, &adh, nseg, msg_len);
         let ft = self.pv.tag_of(&fa, &fnn, &tags);
         output.write_all(&ft)?;
         tags.zeroize();
         Ok(StreamSummary { msg_len, nseg })
-    }
-
-    fn seal_one<W: Write + ?Sized>(
-        &self,
-        hdr: &[u8; HEADER_LEN],
-        adh: &[u8; 32],
-        idx: u64,
-        last: bool,
-        pt: &[u8],
-        output: &mut W,
-        tags: &mut Vec<u8>,
-    ) -> Result<(), StreamError> {
-        let (sa, sn) = seg_bind(hdr, adh, idx, last);
-        let mut buf = Zeroizing::new(pt.to_vec());
-        let tag = self.pv.tag_of(&sa, &sn, &buf);
-        if !buf.is_empty() {
-            self.pv.ctr_xor_from(&sn, &tag, &mut buf, 0);
-        }
-        output.write_all(&tag)?;
-        output.write_all(&buf)?;
-        tags.extend_from_slice(&tag);
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn seal_non_last_batch<W: Write + ?Sized>(
-        &self,
-        hdr: &[u8; HEADER_LEN],
-        adh: &[u8; 32],
-        first_idx: u64,
-        segs: &mut Vec<Vec<u8>>,
-        threads: usize,
-        output: &mut W,
-        tags: &mut Vec<u8>,
-    ) -> Result<(), StreamError> {
-        let n = segs.len();
-        if n == 0 {
-            return Ok(());
-        }
-        let mut outs: Vec<Vec<u8>> = segs
-            .iter()
-            .map(|p| {
-                let mut o = vec![0u8; TAG_LEN + p.len()];
-                o[TAG_LEN..].copy_from_slice(p);
-                o
-            })
-            .collect();
-        let workers = threads.clamp(1, MAX_THREADS).min(n);
-        if workers <= 1 {
-            for (i, o) in outs.iter_mut().enumerate() {
-                self.seal_prepared(hdr, adh, first_idx + i as u64, false, o);
-            }
-        } else {
-            let chunk = n.div_ceil(workers);
-            std::thread::scope(|s| {
-                let mut first = 0usize;
-                for c in outs.chunks_mut(chunk) {
-                    let base = first_idx + first as u64;
-                    let nthis = c.len();
-                    let (hdr, adh) = (hdr, adh);
-                    s.spawn(move || {
-                        for (k, o) in c.iter_mut().enumerate() {
-                            self.seal_prepared(hdr, adh, base + k as u64, false, o);
-                        }
-                    });
-                    first += nthis;
-                }
-            });
-        }
-        for o in &outs {
-            output.write_all(o)?;
-            tags.extend_from_slice(&o[..TAG_LEN]);
-        }
-        for o in &mut outs {
-            o.zeroize();
-        }
-        for p in segs.iter_mut() {
-            p.zeroize();
-        }
-        segs.clear();
-        Ok(())
     }
 
     fn seal_prepared(&self, hdr: &[u8; HEADER_LEN], adh: &[u8; 32], idx: u64, last: bool, o: &mut [u8]) {
@@ -358,100 +285,57 @@ impl AeadPvSeg {
         }
 
         // Pass 2: decrypt and verify, now that the tag list and lengths are authentic.
+        // V2: persistent worker pool; the calling thread reads records and writes verified
+        // plaintext in order while workers decrypt+verify. At most `depth` segments in flight.
         input.seek(SeekFrom::Start(start + HEADER_LEN as u64))?;
         let threads = threads.clamp(1, MAX_THREADS);
-        let per_batch = (BATCH_SEGS_PER_THREAD * threads).max(1);
+        let depth = (BATCH_SEGS_PER_THREAD * 2 * threads).max(2);
+        #[cfg(test)]
+        let _hook_guard = worker_panic_hook::guard_workers();
         let mut idx = 0u64;
-        while idx < layout.nseg {
-            let remaining = (layout.nseg - idx) as usize;
-            let nb = per_batch.min(remaining);
-            let bytes: usize = (0..nb).map(|k| seg_plain_len(&layout, idx + k as u64)).sum();
-            let mut packed = vec![0u8; bytes + nb * TAG_LEN];
-            let mut pt = Zeroizing::new(vec![0u8; bytes]);
-            {
-                let mut woff = 0usize;
-                for k in 0..nb {
-                    let l = seg_plain_len(&layout, idx + k as u64);
-                    let rec = TAG_LEN + l;
-                    input.read_exact(&mut packed[woff..woff + rec])?;
-                    woff += rec;
+        let (hdr_r, adh_r, layout_r) = (&hdr, &adh, &layout);
+        crate::pipe::run(
+            threads,
+            depth,
+            || -> Result<Option<(u64, Vec<u8>)>, StreamError> {
+                if idx >= layout_r.nseg {
+                    return Ok(None);
                 }
-            }
-            let mut jobs: Vec<Job<'_>> = Vec::with_capacity(nb);
-            {
-                let mut poff = 0usize;
-                let mut region = &mut pt[..];
-                for k in 0..nb {
-                    let l = seg_plain_len(&layout, idx + k as u64);
-                    let rec = TAG_LEN + l;
-                    let (pt_part, rest) = std::mem::take(&mut region).split_at_mut(l);
-                    region = rest;
-                    let i = idx + k as u64;
-                    jobs.push(Job {
-                        idx: usize::try_from(i).map_err(|_| AeadError::TooLong)?,
-                        last: i + 1 == layout.nseg,
-                        blk: &packed[poff..poff + rec],
-                        pt: pt_part,
-                    });
-                    poff += rec;
-                }
-            }
-            let workers = threads.min(jobs.len());
-            let status = if workers <= 1 {
-                if jobs.iter_mut().fold(true, |a, j| a & self.verify_job(&hdr, &adh, j)) {
-                    BatchStatus::Ok
-                } else {
-                    BatchStatus::AuthFailed
-                }
-            } else {
-                let chunk = jobs.len().div_ceil(workers);
-                let mut status = BatchStatus::Ok;
+                let l = seg_plain_len(layout_r, idx);
+                let mut rec = vec![0u8; TAG_LEN + l];
+                input.read_exact(&mut rec)?;
+                let i = idx;
+                idx += 1;
+                Ok(Some((i, rec)))
+            },
+            |(i, rec): (u64, Vec<u8>)| -> Option<Zeroizing<Vec<u8>>> {
                 #[cfg(test)]
-                let _hook_guard = worker_panic_hook::guard_workers();
-                std::thread::scope(|s| {
-                    let hs: Vec<_> = jobs
-                        .chunks_mut(chunk)
-                        .map(|c| {
-                            let (hdr, adh) = (&hdr, &adh);
-                            s.spawn(move || {
-                                #[cfg(test)]
-                                worker_panic_hook::maybe_inject();
-                                c.iter_mut().fold(true, |a, j| a & self.verify_job(hdr, adh, j))
-                            })
-                        })
-                        .collect();
-                    for h in hs {
-                        match h.join() {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                if matches!(status, BatchStatus::Ok) {
-                                    status = BatchStatus::AuthFailed;
-                                }
-                            }
-                            Err(_) => status = BatchStatus::WorkerPanic,
-                        }
+                worker_panic_hook::maybe_inject();
+                let mut pt = Zeroizing::new(vec![0u8; rec.len() - TAG_LEN]);
+                let ok = match usize::try_from(i) {
+                    Ok(iu) => {
+                        let mut j = Job { idx: iu, last: i + 1 == layout_r.nseg, blk: &rec, pt: &mut pt[..] };
+                        self.verify_job(hdr_r, adh_r, &mut j)
                     }
-                });
-                status
-            };
-            drop(jobs);
-            packed.zeroize();
-            match status {
-                BatchStatus::Ok => {
-                    output.write_all(&pt)?;
-                    pt.zeroize();
+                    Err(_) => false,
+                };
+                if ok {
+                    Some(pt)
+                } else {
+                    None // pt is wiped on drop
                 }
-                BatchStatus::AuthFailed => {
-                    pt.zeroize();
-                    return Err(StreamError::Aead(AeadError::AuthFailed));
+            },
+            |r: Option<Zeroizing<Vec<u8>>>| -> Result<(), StreamError> {
+                match r {
+                    Some(pt) => {
+                        output.write_all(&pt)?;
+                        Ok(())
+                    }
+                    None => Err(StreamError::Aead(AeadError::AuthFailed)),
                 }
-                BatchStatus::WorkerPanic => {
-                    pt.zeroize();
-                    return Err(StreamError::Aead(AeadError::Internal));
-                }
-            }
-            idx += nb as u64;
-        }
+            },
+            || StreamError::Aead(AeadError::Internal),
+        )?;
         Ok(StreamSummary { msg_len: layout.msg_len, nseg: layout.nseg })
     }
 }
