@@ -16,10 +16,10 @@ what the self-checks do and do not guarantee.
 There is no CI on this repository yet. Please run the tests locally before
 opening a pull request.
 
-N4 (primary), from `n3/` with rustc 1.100 and `RUSTFLAGS=-D warnings`:
+N4 (primary), from `n4/` with rustc 1.100 and `RUSTFLAGS=-D warnings`:
 
 ```bash
-n3/tools/verify.sh
+n4/tools/verify.sh
 ```
 
 N2 Python 3.10+ (numpy is needed only for the test suite):

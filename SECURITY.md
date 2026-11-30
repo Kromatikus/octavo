@@ -1,8 +1,8 @@
 # Security
 
-The primary cipher in this repository is now **N4**, under [`n3/`](n3/). See
-[n3/SECURITY.md](n3/SECURITY.md), [n3/ATTACKS.md](n3/ATTACKS.md), and
-[n3/SPEC.md](n3/SPEC.md) for N4. The rest of this file describes the legacy
+The primary cipher in this repository is now **N4**, under [`n4/`](n4/). See
+[n4/SECURITY.md](n4/SECURITY.md), [n4/ATTACKS.md](n4/ATTACKS.md), and
+[n4/SPEC.md](n4/SPEC.md) for N4. The rest of this file describes the legacy
 N2 cipher (`sneak_n2.py`, `octavo.py`, and [`rust/`](rust/)).
 
 

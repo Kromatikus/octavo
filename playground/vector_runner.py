@@ -19,7 +19,7 @@ REPO_ROOT = HERE.parent
 SCORE_APP = REPO_ROOT / "score" / "app_vectors.json"
 SCORE_VECS = REPO_ROOT / "score" / "vectors.json"
 IC_DIR = REPO_ROOT / "independent_check"
-N4_ROOT = REPO_ROOT / "n3"
+N4_ROOT = REPO_ROOT / "n4"
 N4_BLOCK = N4_ROOT / "vectors" / "n4mix_vectors.json"
 N4_AEAD_1C = N4_ROOT / "vectors" / "aead_n4mix_vectors.txt"
 N4_AEAD_22 = N4_ROOT / "vectors" / "aead_pvseg22_kats.txt"
@@ -27,9 +27,9 @@ N4_LAB_N3AEAD = N4_ROOT / "rust" / "target" / "release" / "n3aead"
 N4_LAB_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
     "&& export RUSTFLAGS=\"-D warnings\" "
-    "&& cargo build --release --features lab --bin n3aead --manifest-path n3/rust/Cargo.toml"
+    "&& cargo build --release --features lab --bin n3aead --manifest-path n4/rust/Cargo.toml"
 )
-N4_CLI_EXPECTED = "n3/cli/target/release/octavo-n4"
+N4_CLI_EXPECTED = "n4/cli/target/release/octavo-n4"
 N4_PVSEG_KAT = "playground/n4_pvseg_kat/target/release/n4-pvseg-kat"
 N4_PVSEG_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
@@ -39,7 +39,7 @@ N4_PVSEG_BUILD_CMD = (
 N4_CLI_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
     "&& export RUSTFLAGS=\"-D warnings\" "
-    "&& cargo build --release --manifest-path n3/cli/Cargo.toml"
+    "&& cargo build --release --manifest-path n4/cli/Cargo.toml"
 )
 N4_BACKENDS = ("avx512gfni", "avx2gfni", "avx2", "portable")
 N4_SIZE_CODES = (32768, 65536, 131072, 262144)

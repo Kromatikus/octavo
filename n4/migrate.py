@@ -2,7 +2,7 @@
 """Decrypt one N2 blob (v6/v7/v9) and seal it as N3 0x1C, then verify the open.
 
 Uses this repository's live N2 (`sneak_n2.py` at the repo root, or OCTAVO_N2_ROOT)
-and n3aead built from n3/rust (or N3_AEAD). Homemade; for real secrets use
+and n3aead built from n4/rust (or N3_AEAD). Homemade; for real secrets use
 AES-GCM-SIV, age, or libsodium.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Default N2 tree is this repository's root (live sneak_n2.py). Override with OCTAVO_N2_ROOT.
 N2_ROOT = os.environ.get("OCTAVO_N2_ROOT", os.path.abspath(os.path.join(HERE, "..")))
-# Default n3aead is the binary built from n3/rust. Override with N3_AEAD.
+# Default n3aead is the binary built from n4/rust. Override with N3_AEAD.
 DEFAULT_N3_AEAD = os.environ.get(
     "N3_AEAD", os.path.join(HERE, "rust", "target", "release", "n3aead")
 )

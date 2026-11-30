@@ -9,7 +9,7 @@ name = "n4-pvseg-kat"
 path = "src/main.rs"
 
 [dependencies]
-octavo-n4 = { path = "../../n3/rust" }
+octavo-n4 = { path = "../../n4/rust" }
 
 [profile.release]
 opt-level = 3

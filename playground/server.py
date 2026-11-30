@@ -41,10 +41,10 @@ OCTAVO_BUILD_CMD = "cargo build --release -p octavo-cli --manifest-path rust/Car
 N4_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
     "&& export RUSTFLAGS=\"-D warnings\" "
-    "&& cargo build --release --manifest-path n3/cli/Cargo.toml"
+    "&& cargo build --release --manifest-path n4/cli/Cargo.toml"
 )
 OCTAVO_EXPECTED = "rust/target/release/octavo"
-N4_EXPECTED = "n3/cli/target/release/octavo-n4"
+N4_EXPECTED = "n4/cli/target/release/octavo-n4"
 
 
 def _resolve_cli(env_name: str, repo_rel: str, which_name: str) -> Optional[Path]:
@@ -1388,7 +1388,7 @@ def api_info() -> dict[str, Any]:
         },
         "n3_legacy": {
             "label": "Octavo N3 (removed from this playground)",
-            "note": "N3 was replaced by N4 under n3/. Leftover SN3C/ and SN3F/ files are rejected. Previous N3 remains in git history at commit a1b378a and in the frozen octavo_n3_004 snapshot.",
+            "note": "N3 was replaced by N4 under n4/. Leftover SN3C/ and SN3F/ files are rejected. Previous N3 remains in git history at commit a1b378a and in the frozen octavo_n3_004 snapshot.",
             "magic": ["SN3C/", "SN3F/"],
         },
         "vetted": {

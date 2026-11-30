@@ -1,6 +1,6 @@
 # Octavo N4
 
-> In the Kromatikus/octavo repository this tree lives under `n3/` — it replaced
+> In the Kromatikus/octavo repository this tree lives under `n4/` — it replaced
 > the previous N3 snapshot. Previous N3 remains in git history at commit
 > `a1b378a` and in the frozen `octavo_n3_004` snapshot. Verify logs from the
 > freeze (`appready_verification/*.log` and `results/logs/`) were omitted from

@@ -9,7 +9,7 @@ cipher with SIV-style AEAD modes (default SN4F over 0x1C, plus streaming 0x22
 for large files), a single `octavo-n4` command, a slow Python reference, and
 a display-only song derived from a sealed file.
 
-In this repository the N4 tree lives under [`n3/`](n3/) — it replaced the
+In this repository the N4 tree lives under [`n4/`](n4/) — it replaced the
 previous N3 snapshot. Previous N3 remains in git history at commit
 [`a1b378a`](https://github.com/Kromatikus/octavo/commit/a1b378abca49e8e9ad47be75479c8d7abc8552fb)
 and in the frozen `octavo_n3_004` snapshot. N4 cannot open N2 or N3 files.
@@ -21,8 +21,8 @@ Known-answer tests, a 7,684-check identity harness, and a timing-leak check
 on the combined build all passed. There is **no completed independent external
 review** of N4, and none of that is a proof of security. Treat this as a lab
 cipher with music theming, not as something to protect real secrets. See
-[n3/SECURITY.md](n3/SECURITY.md), [n3/ATTACKS.md](n3/ATTACKS.md), and
-[n3/SPEC.md](n3/SPEC.md).
+[n4/SECURITY.md](n4/SECURITY.md), [n4/ATTACKS.md](n4/ATTACKS.md), and
+[n4/SPEC.md](n4/SPEC.md).
 
 ## Quick start (N4)
 
@@ -34,11 +34,11 @@ export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH
 export RUSTFLAGS="-D warnings"
 
 # Library (lab benches are behind --features lab)
-cargo build --release --manifest-path n3/rust/Cargo.toml
+cargo build --release --manifest-path n4/rust/Cargo.toml
 
 # CLI
-cargo build --release --manifest-path n3/cli/Cargo.toml
-BIN=n3/cli/target/release/octavo-n4
+cargo build --release --manifest-path n4/cli/Cargo.toml
+BIN=n4/cli/target/release/octavo-n4
 
 $BIN keygen -o my.key
 $BIN seal -k my.key --ad "label" -o file.n4f file.bin
@@ -53,10 +53,10 @@ $BIN music --blob file.n4f --wav song.wav
 
 `n3file` is a compatibility alias for the same binary. Exit codes: 0 ok;
 1 rejected or failed; 2 usage error. `open` publishes the output file only
-after every check passes. See [n3/README.md](n3/README.md) for formats,
-migration from N2 or N3, and `n3/tools/verify.sh`.
+after every check passes. See [n4/README.md](n4/README.md) for formats,
+migration from N2 or N3, and `n4/tools/verify.sh`.
 
-A slow Python reference (`n3/python/octavo_n4.py`) matches the block and
+A slow Python reference (`n4/python/octavo_n4.py`) matches the block and
 0x1C test vectors. The 0x1E and 0x22 formats are Rust-only.
 
 ## Try it in the playground
@@ -75,7 +75,7 @@ then from the repository root:
 ```bash
 export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
 export RUSTFLAGS="-D warnings"
-cargo build --release --manifest-path n3/cli/Cargo.toml
+cargo build --release --manifest-path n4/cli/Cargo.toml
 unset RUSTFLAGS
 cargo build --release -p octavo-cli --manifest-path rust/Cargo.toml
 python3 playground/server.py          # http://127.0.0.1:8780/
@@ -140,8 +140,8 @@ run prints the homemade warning once (a marker file under `$OCTAVO_HOME`, or
 ## Running the tests
 
 ```bash
-# N4 (from n3/; rustc 1.100, RUSTFLAGS=-D warnings)
-n3/tools/verify.sh                     # debug+release builds, KATs, identity, music
+# N4 (from n4/; rustc 1.100, RUSTFLAGS=-D warnings)
+n4/tools/verify.sh                     # debug+release builds, KATs, identity, music
 
 # N2 Python (numpy is needed only for the test suite)
 pip install numpy
@@ -166,7 +166,7 @@ this repository yet; please run the tests locally.
 
 | Path | What |
 |---|---|
-| `n3/` | **N4** (primary): `octavo-n4` CLI, rust crate, Python reference, SPEC, tests. Replaced the previous N3 snapshot. |
+| `n4/` | **N4** (primary): `octavo-n4` CLI, rust crate, Python reference, SPEC, tests. Replaced the previous N3 snapshot. |
 | `playground/` | Local localhost playground (N4 default, legacy N2, vetted AES-GCM-SIV) |
 | `sneak_n2.py` | Legacy N2 Python cipher (rehearsal-honest2) |
 | `octavo.py` | Legacy N2 app API (`seal` / `open_`, 32- or 64-byte keys) |
@@ -175,17 +175,17 @@ this repository yet; please run the tests locally.
 | `rust/` | Byte-compatible N2 Rust port, `octavo` CLI, earworm MIDI/SID, dudect results |
 | `independent_check/` | From-scratch N2 checker written only from `SPEC.md` |
 | `analysis/` | N2 reduced-round tests and automated trail-search reports |
-| `n3/ATTACKS.md`, `n3/SECURITY.md`, `n3/SPEC.md` | N4 attacks, limitations, and specification |
+| `n4/ATTACKS.md`, `n4/SECURITY.md`, `n4/SPEC.md` | N4 attacks, limitations, and specification |
 | `ATTACKS.md`, `SECURITY.md`, `SPEC.md` | Legacy N2 attacks, limitations, and specification |
-| `LINER_NOTES.md` | N2 design notes (N4 liner notes are in `n3/LINER_NOTES.md`) |
+| `LINER_NOTES.md` | N2 design notes (N4 liner notes are in `n4/LINER_NOTES.md`) |
 | `hello-world.txt`, `movements-demo.txt`, `rehearsal-demo.txt` | Published N2 sample blobs |
 
 ## Docs and analysis
 
-- [n3/SPEC.md](n3/SPEC.md) — N4 cipher and format specification
-- [n3/SECURITY.md](n3/SECURITY.md) — why N4 is not for real secrets
-- [n3/ATTACKS.md](n3/ATTACKS.md) — in-house N4 findings
-- [n3/LINER_NOTES.md](n3/LINER_NOTES.md) — N4 design notes
+- [n4/SPEC.md](n4/SPEC.md) — N4 cipher and format specification
+- [n4/SECURITY.md](n4/SECURITY.md) — why N4 is not for real secrets
+- [n4/ATTACKS.md](n4/ATTACKS.md) — in-house N4 findings
+- [n4/LINER_NOTES.md](n4/LINER_NOTES.md) — N4 design notes
 - [SPEC.md](SPEC.md) — legacy N2 specification
 - [LINER_NOTES.md](LINER_NOTES.md) — N2 design notes
 - [ATTACKS.md](ATTACKS.md) — N2 in-house and outside findings
@@ -196,14 +196,14 @@ this repository yet; please run the tests locally.
 ## Status
 
 **N4** is the primary version: n4-v1.1.0, the speed build frozen as `octavo_n4_003`
-and checked in under [`n3/`](n3/). Cipher, AEAD and file output are byte-identical to
+and checked in under [`n4/`](n4/). Cipher, AEAD and file output are byte-identical to
 n4-v1.0.0 (`octavo_n4_002`) and to `octavo_n4_001`. On the lab machine (8 cores,
 AVX-512/GFNI), the `octavo-n4` CLI on a 1 GiB file, including writing and fsyncing the
 output, ran at about 630 MiB/s seal and 650 MiB/s open for the default SN4F format, and
 about 760 MiB/s seal and 850 MiB/s open for streaming 0x22 — roughly 2x to 2.9x
 n4-v1.0.0, which used only about half the cores. The block cipher itself runs at about
 265 MB/s per core (AVX-512, 128 blocks), and 0x22 streaming uses under 10 MB of memory.
-See [n3/README.md](n3/README.md) ("Performance").
+See [n4/README.md](n4/README.md) ("Performance").
 
 **N2** remains available as legacy. Current N2 Python revision:
 **rehearsal-honest2** (2026-11-15). `sneak_n2.py` SHA-256

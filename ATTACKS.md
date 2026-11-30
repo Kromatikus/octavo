@@ -1,6 +1,6 @@
 # Octavo attack history
 
-N4 attack notes live in [n3/ATTACKS.md](n3/ATTACKS.md). The rest of this file
+N4 attack notes live in [n4/ATTACKS.md](n4/ATTACKS.md). The rest of this file
 is the attack history of the legacy N2 cipher.
 
 

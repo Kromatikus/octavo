@@ -3,7 +3,7 @@
 Wire-compatible with N3: every ciphertext, tag and 0x22 blob is byte-for-byte
 the same, so no format byte or version tag was bumped.
 
-What changed (repo/n3/rust/src):
+What changed (repo/n4/rust/src):
 - New `sbox_ct.rs`: keyed S-box S(x) = Mout·inv(Min·x ⊕ cin) ⊕ cout over
   GF(2^8)/0x1F5 evaluated with masked-XOR bit-matrix affines and a fixed
   x^254 chain. No tables, no secret branches or addresses.

@@ -1,7 +1,7 @@
 # Placement in the octavo repository
 
 This directory is the polished N4 snapshot `octavo_n4_002`, checked in under
-`n3/` because N4 replaced the previous N3 tree. Paths in this tree (for
+`n4/` because N4 replaced the previous N3 tree. Paths in this tree (for
 example `cli/Cargo.toml`, `tools/verify.sh`) are relative to this directory.
 
 - Previous N3 remains in git history at commit

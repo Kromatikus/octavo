@@ -1,12 +1,12 @@
 # Migrating from live N2 to N3 (`octavo_n3_004`)
 
-**In this repository:** N2 is still the default (`sneak_n2.py`, `octavo.py`, `rust/`). N3 lives in [`n3/`](.) and is experimental. Build the lab tool with `cd n3/rust && ~/.cargo/bin/cargo build --release --bin n3aead` (needs rustc 1.100 for the AVX-512 path; 1.85 is too old). Then:
+**In this repository:** N2 is still the default (`sneak_n2.py`, `octavo.py`, `rust/`). N3 historically lived in this tree (now [`n4/`](.)). Build the lab tool with `cd n4/rust && ~/.cargo/bin/cargo build --release --bin n3aead` (needs rustc 1.100 for the AVX-512 path; 1.85 is too old). Then:
 
 ```
-python3 n3/migrate.py --n2-seed N2.seed --n3-seed N3.seed --in message.n2 --out message.n3 --ad -
+python3 n4/migrate.py --n2-seed N2.seed --n3-seed N3.seed --in message.n2 --out message.n3 --ad -
 ```
 
-Use a **fresh** 1024-bit N3 seed. The helper below started as a lab note; some `/workspace/...` paths refer to the machine where N3 was developed. In a clone of this repo, use the paths in this box and in `n3/README.md`.
+Use a **fresh** 1024-bit N3 seed. The helper below started as a lab note; some `/workspace/...` paths refer to the machine where N3 was developed. In a clone of this repo, use the paths in this box and in `n4/README.md`.
 
 
 Written 2026-11-23, about 5:10 PM ET, in `/workspace/octavo_n3_migration1`.
@@ -76,7 +76,7 @@ N2's published score, etudes, `key_sig`, and `rehearsal_sig` are N2-only. They w
 
 The later local command `octavo hear --midi` sings an earworm derived from N2 `key_sig`. A new N3 seed has no `key_sig` and no earworm in 004. Even if you reused the 128 N2 seed bytes in N3, the N2 tune still comes from N2's signature sponge, not from N3. Migrating means that music-side output does not come along.
 
-The live repository now ships a separate presentation tool, `n3/python/n3_music.py`, which derives a WAV/MIDI/SID earworm from a sealed 0x1C blob using the N2 renderer. That is display only: it is not in the 004 freeze, and it does not migrate N2 scores or change any N3 ciphertext.
+The live repository now ships a separate presentation tool, `n4/python/n3_music.py`, which derives a WAV/MIDI/SID earworm from a sealed 0x1C blob using the N2 renderer. That is display only: it is not in the 004 freeze, and it does not migrate N2 scores or change any N3 ciphertext.
 
 ## Security comparison (in-house, not a proof)
 
