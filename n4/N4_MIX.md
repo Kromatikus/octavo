@@ -5,7 +5,9 @@ Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
 Finding fixed: attacks_n3_hull1 F1 [Low]. `S2_r`, `xor rk_(r+1)` and `S_(r+1)` had no linear
 layer between them, so they were one keyed byte permutation (fixed-key DP up to 18/256 = 2^-3.83,
-linear LP up to 2^-2.95), and the sound byte-model bound fell from 108 to 57 bits/round.
+linear LP up to 2^-2.95), and the sound byte-model bound's steady slope fell from 108 (18 boxes/round, not
+sound once composite boxes are priced) to 57 bits per added round (N3). With the tie, N4's slope is 150 bits per added
+round (25 boxes at 6 bits; 108 bits at one round). See [ATTACKS.md](ATTACKS.md).
 
 ## The change
 Round is now: `xor rk; S; chord; bridges; triplets; bow; SM; cross; S2; tie` (all 16 rounds).

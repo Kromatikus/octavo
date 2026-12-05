@@ -17,6 +17,9 @@ and in the frozen `octavo_n3_004` snapshot. N4 cannot open N2 or N3 files.
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
 In-house attacks on the 16-round N4 block function found no full-round break.
+Its in-house active-S-box bound is 108 bits after one round and 150 more per
+added round (6 bits per active S-box, single-trail, byte-level model; the bow
+is not covered, see [n4/ATTACKS.md](n4/ATTACKS.md)).
 Known-answer tests, a 7,684-check identity harness, and a timing-leak check
 on the combined build all passed. There is **no completed independent external
 review** of N4, and none of that is a proof of security. Treat this as a lab
@@ -91,7 +94,7 @@ See [playground/README.md](playground/README.md).
 N2 (`sneak_n2.py`, `octavo.py`, and the [`rust/`](rust/) `octavo` CLI) is
 still available as a legacy cipher. It is not interchangeable with N4.
 The live Python revision is **rehearsal-honest2**. N2 has in-house analysis
-(about 9–10 of 16 rounds of margin at a 2<sup>−256</sup> target) and one
+(N2-era figures: about 9–10 of 16 rounds of margin at a 2<sup>−256</sup> target) and one
 non-expert outside review. That is not a security proof. See
 [SECURITY.md](SECURITY.md), [ATTACKS.md](ATTACKS.md), and [SPEC.md](SPEC.md)
 for the N2 notes.
@@ -281,9 +284,9 @@ reference (2026-11-21)". This was a docs-only change: the cipher, `sneak_n2.py` 
 and every vector are unchanged. Passing it shows the spec is complete, not that the cipher is secure.
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-## Reduced-round and trail-search analysis (2026-11-21)
+## Reduced-round and trail-search analysis (2026-11-21, N2-era)
 
-In-house analysis of the live 16-round cipher is in [`analysis/`](analysis/). The cipher, `sneak_n2.py` (SHA-256 `19181bc1…`) and every vector are unchanged.
+**These figures are for the legacy N2 cipher, not N4.** N4's active-S-box bound is in [`n4/ATTACKS.md`](n4/ATTACKS.md): 108 bits after one round, then +150 bits per added round (6 bits per active S-box), single-trail bounds on a relaxed model that do not cover the bow. In-house analysis of the then-live 16-round N2 cipher is in [`analysis/`](analysis/). The cipher, `sneak_n2.py` (SHA-256 `19181bc1…`) and every vector are unchanged.
 
 - **Reduced-round tests (OCT-2):** no empirical distinguisher past about half a round of 16 (differential, linear, integral and cube tests; one schedule; modest sample sizes).
 - **Automated trail search (OCT-3):** a CP-SAT model proved at least 12–15 active S-boxes in one round, 31 (diff) / 28 (linear) in two rounds, and (by adding those bounds) 43/40 and 55/52 in three and four rounds. A path cannot stay in one shell, even for one round. The 3- and 4-round figures are summed bounds; two-round runs hit a time cap.

@@ -15,9 +15,39 @@ keyed byte permutation (finding F1 in the earlier hull work). The sound
 byte-model bound dropped from about 108 to 57 bits per round. N4 puts the
 existing 8×8 Cauchy chord matrix along every staff after S2, so one active
 S2 byte feeds eight S-boxes of the next round. The SAT byte model then
-reported minimum active S-boxes 18 / 43 / 68 / 93 / 118 over 1–5 rounds
-(about 150 bits per round; a stricter face-super-box count is 144 bits per
-round and passes 1,024 bits by round 8).
+reported minimum active S-boxes 18 / 43 / 68 / 93 / 118 over 1–5 rounds.
+
+Every active S-box is priced at 6 bits. The keyed S-boxes are affine wraps of
+SM4, so they have SM4's spectra exactly: differential uniformity 4 (DP ≤ 2^-6)
+and maximum linear correlation 2^-3 (LP ≤ 2^-6). Re-measured on SM4 and 288
+keyed boxes (S, S2 and SM over 6 keys × 16 rounds): all gave DDT max 4,
+max |Walsh| 32 and algebraic degree 7. That gives 108 / 258 / 408 / 558 / 708
+bits for 1–5 rounds:
+
+- **108 bits after one round** (18 active S-boxes), then a steady slope of
+  25 active S-boxes = **150 bits per additional round** (S 8 + SM 16 + S2 1),
+  about 150·R − 42 bits over R rounds. "About 150 bits per round" in earlier
+  text meant this added-per-round slope, not the one-round value.
+- A stricter face-super-box count prices each face's S2 + S as max(#S2, #S).
+  It gives 24 units per additional round = **144 bits per additional round**
+  (about 144·R − 36) and passes 1,024 bits at round 8.
+- Extrapolated to 16 rounds: about 2,360 bits (flat count) or 2,270 bits
+  (super-box count). A bound that uses only the branch numbers (cross 17,
+  tie 9) by hand gives at least 17·R + 1 active S-boxes, about 1,640 bits at
+  16 rounds. All of these are above the 1,024-bit block size.
+
+What these numbers are not. They are single-trail bounds on a byte-level
+model in which the bow (the add-and-rotate step) is relaxed to "may cancel":
+the bow earns no credit and is not itself bounded. They say nothing about
+integral, cube, algebraic, differential-linear or related-key attacks, and the
+bow's own security has only been tested empirically (to about one round). The
+linear figures follow by duality (the transposed chord, tie and cross layers
+keep branch numbers 9 / 9 / 17, checked on weight-1 inputs); the linear SAT
+model was not solved separately. The 1-round minimum of 18 is exact in the
+model (S ≥ 1, and SM + S2 ≥ 17 from the cross branch number), and the repo's
+CaDiCaL runs proved the 1–3 round minima; an independent CP-SAT re-run
+reproduced 18 / 43 / 68 but could not prove optimality. No outside
+cryptanalyst has reviewed any of this.
 
 ## Review probes (`octavo_n4_review1`)
 

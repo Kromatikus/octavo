@@ -5,6 +5,19 @@ list of every historical revision; those remain in [README.md](README.md).
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## Unreleased — docs: N4 active-S-box bound wording
+
+- Docs only; no code, test, vector or output changes. Corrected how the N4
+  active-S-box bound is stated: 108 bits after one round, then +150 bits per
+  added round (25 active S-boxes at 6 bits each), not "150 bits per round";
+  super-box count 144 per added round. Added what the bound does not cover (the
+  bow, non-trail attacks, linear by duality, no outside review), a
+  bias-versus-correlation note for the S-box LAT, and N2-era labels on older
+  trail-search figures in `README.md`, `LINER_NOTES.md`, `SPEC.md` and
+  `n4/spec/N3_SPEC.md`.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## Unreleased — n4-v1.1.1 (folder rename)
 
 - Moved N4 sources from `n3/` to [`n4/`](n4/). No cipher, format, CLI, or output

@@ -2589,6 +2589,7 @@ schedule = stream("K"), consumed in order:
 | 160 keyed boxes (5 random nonces) | yes | ≤ 4 | | | | |
 
 - Affine equivalence preserves the DDT and LAT spectra exactly, so every round box inherits the base's bounds, as the measurements confirm.
+- **Bias versus correlation.** LAT max |#−128| = 16 is a *bias* of 16/256 = 2⁻⁴, i.e. a *correlation* of 2⁻³. The cost of one active S-box in a linear trail is the squared correlation, LP = 2⁻⁶, the same 6 bits as the differential case. Do not price linear boxes at 4 bits from the 2⁻⁴ figure.
 - The 16 demo boxes are all distinct, and none equals the SM4 base.
 
 **Why 8-bit helps:**
@@ -2601,7 +2602,7 @@ schedule = stream("K"), consumed in order:
 | Block | 512 bits | 1024 bits |
 
 - A trail with k active S-boxes has probability at most 2⁻²ᵏ in 4-bit N2 but 2⁻⁶ᵏ in 8-bit N2. For the same count of active boxes that is 3× more "bits of cost" per box, and roughly 2× more per linear-bias box (piling-up).
-- This is the main margin improvement. Nobody has counted active S-boxes for either version, so no concrete bound is claimed.
+- This is the main margin improvement. *(Written before the trail searches. Active S-boxes have since been counted: see [`analysis/`](analysis/) for N2 and [`n4/ATTACKS.md`](n4/ATTACKS.md) for N4.)* At the time of writing no concrete bound was claimed.
 
 ## 4. Mix layers (on bytes)
 **Two-cell mix** (the user's original from test1), now **mod 256**:
