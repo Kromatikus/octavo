@@ -18,6 +18,7 @@
       --banner: #3a2018;
       --ok: #8fbf73;
       --n4: #6ea8c8;
+      --n5: #d9a441;
       --n2: #d4a054;
       --n3: #d08bb0;
       --vetted: #7eb8a4;
@@ -102,6 +103,7 @@
       letter-spacing: .02em;
     }
     .tabs button[aria-selected="true"] { color: var(--bg); font-weight: 700; }
+    .tabs button[data-engine="n5"][aria-selected="true"] { background: var(--n5); border-color: var(--n5); color: #2a1c05; }
     .tabs button[data-engine="n4"][aria-selected="true"] { background: var(--n4); border-color: var(--n4); color: #10202a; }
     .tabs button[data-engine="n2"][aria-selected="true"] { background: var(--n2); border-color: var(--n2); }
     .tabs button[data-engine="n3"][aria-selected="true"] { background: var(--n3); border-color: var(--n3); color: #2a1020; }
@@ -263,7 +265,7 @@
     <img class="logo" src="/logo.png" alt="Octavo logo" width="72" height="72">
     <div>
       <h1>OCTAVO</h1>
-      <p>A musical cipher playground — N4 (default), legacy N2, and a vetted mode beside them.</p>
+      <p>A musical cipher playground — N5 (lead version), the frozen N4 beside it, legacy N2, and a vetted mode.</p>
     </div>
   </header>
 
@@ -275,7 +277,8 @@
     </div>
 
     <div class="tabs engine-tabs" role="tablist" aria-label="Cipher engine">
-      <button role="tab" id="tab-n4" data-engine="n4" aria-selected="true">Octavo N4 (default)</button>
+      <button role="tab" id="tab-n5" data-engine="n5" aria-selected="true">Octavo N5 (default)</button>
+      <button role="tab" id="tab-n4" data-engine="n4" aria-selected="false">Octavo N4 (frozen)</button>
       <button role="tab" id="tab-n2" data-engine="n2" aria-selected="false">Octavo N2</button>
       <button role="tab" id="tab-vetted" data-engine="vetted" aria-selected="false">Vetted (recommended for real secrets)</button>
     </div>
@@ -293,6 +296,14 @@
 
       <label for="ad">Associated data <span style="text-transform:none;letter-spacing:0;color:var(--muted)">(authenticated, not stored in the blob)</span></label>
       <input type="text" id="ad" placeholder="optional">
+
+      <div id="n5-format-row" class="flip-row" hidden>
+        <label for="n5-format" style="margin:0">N5 format</label>
+        <select id="n5-format">
+          <option value="sn5f">SN5F (default, chunked 0x2E)</option>
+          <option value="0x32">0x32 streaming</option>
+        </select>
+      </div>
 
       <div id="n4-format-row" class="flip-row" hidden>
         <label for="n4-format" style="margin:0">N4 format</label>
@@ -347,7 +358,7 @@
         <label for="file-input">Choose a file</label>
         <div class="drop">
           <input type="file" id="file-input">
-          <p class="hint" id="file-chosen">No file chosen yet. Maximum 8 MiB. Associated data is supported for N4, N2 v9, and vetted files.</p>
+          <p class="hint" id="file-chosen">No file chosen yet. Maximum 8 MiB. Associated data is supported for N5, N4, N2 v9, and vetted files.</p>
         </div>
         <label for="file-ad">Associated data</label>
         <input type="text" id="file-ad" placeholder="optional; authenticated, not stored in the file">
@@ -378,14 +389,15 @@
 
     <div id="view-check" class="view">
       <section class="panel">
-        <p class="engine-note">Run the published test vectors for N4 and N2. These are the same checks used in the lab; a pass here is not an outside review, and Octavo is still homemade.</p>
+        <p class="engine-note">Run the published test vectors for N5, N4, and N2. These are the same checks used in the lab; a pass here is not an outside review, and Octavo is still homemade.</p>
         <div class="actions">
           <button class="btn" type="button" data-suite="n2_app" id="btn-vec-app">Run N2 app (6)</button>
           <button class="btn secondary" type="button" data-suite="n2_score" id="btn-vec-score">Run N2 score (79)</button>
+          <button class="btn secondary" type="button" data-suite="n5" id="btn-vec-n5">Run N5 KATs (18)</button>
           <button class="btn secondary" type="button" data-suite="n4" id="btn-vec-n4">Run N4 KATs</button>
           <button class="btn" type="button" data-suite="all" id="btn-vec-all">Run all</button>
         </div>
-        <p class="hint">The N2 score suite takes about 15 seconds because one rehearsal vector is 70,000 bytes.</p>
+        <p class="hint">The N2 score suite takes about 15 seconds because one rehearsal vector is 70,000 bytes. The N5 suite uses the slow Python reference and takes about 8 seconds. N5 has had no outside review.</p>
         <div id="vec-status" class="status" role="status"></div>
         <table id="vec-results" hidden>
           <thead><tr><th>Suite</th><th>Result</th><th>Passed</th><th>Time</th></tr></thead>
@@ -401,7 +413,7 @@
   </main>
 
   <footer>
-    Local playground (Text, Files, and Check) with N4 as the default cipher, bound to 127.0.0.1 only. Nothing is sent off this machine.
+    Local playground (Text, Files, and Check) with N5 as the default cipher, bound to 127.0.0.1 only. Nothing is sent off this machine.
     Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
   </footer>
 
@@ -424,8 +436,8 @@
     nonce: "#3d6e8c", tag: "#a15a6c", ciphertext: "#4d7a58", rest: "#555"
   };
   const state = {
-    engine: "n4",
-    keys: { n4_seed: "", n2_app: "", n2_seed: "", vetted_key: "" },
+    engine: "n5",
+    keys: { n5_seed: "", n4_seed: "", n2_app: "", n2_seed: "", vetted_key: "" },
     lastHeader: null,
     vettedLive: false,
     info: null,
@@ -481,9 +493,15 @@
   }
 
   function otherEngine() {
-    if (state.engine === "n4") return "n2";
-    if (state.engine === "n2") return "n4";
+    if (state.engine === "n5") return "n4";
+    if (state.engine === "n4") return "n5";
+    if (state.engine === "n2") return "n5";
     return "n2";
+  }
+
+  function n5Format() {
+    const el = $("n5-format");
+    return (el && el.value) || "sn5f";
   }
 
   function n4Format() {
@@ -492,11 +510,13 @@
   }
 
   function engineNotes() {
-    const n4 = "N4 is the default cipher. It needs a 128-byte seed. Seal uses the official octavo-n4 CLI: SN4F (chunked 0x1C) by default, or 0x22 streaming. N4 cannot open N2 or leftover N3 (SN3C/ / SN3F/) files. A display-only earworm can be rendered from a sealed blob.";
+    const n5 = "N5 is the lead version. It needs a 128-byte seed. Seal uses the official octavo-n5 CLI: SN5F (chunked 0x2E POLYVAL-SIV) by default, or 0x32 streaming. N5 cannot open N4, N2 or N3 files, and it has no earworm. N5 has had no outside review, and its bounds past one round are solver results, not proofs.";
+    const n4 = "N4 is frozen and kept alongside N5. It needs a 128-byte seed. Seal uses the official octavo-n4 CLI: SN4F (chunked 0x1C) by default, or 0x22 streaming. N4 cannot open N5, N2 or leftover N3 (SN3C/ / SN3F/) files. A display-only earworm can be rendered from a sealed blob.";
     const n2 = "N2 is the legacy cipher. A 32-byte app key seals a v6 message (up to 127 bytes). Longer text, or a 128-byte seed, uses the v9 rehearsal stream. Cross-opening an N4 or leftover N3 blob will be rejected.";
     const vetted = state.vettedLive
       ? "Vetted mode uses real AES-256-GCM-SIV from the Python cryptography library. This is the path to use if a secret actually matters. The playground wraps each message as VGCM || nonce || ciphertext || tag. age is not installed on this box."
       : "Vetted mode is not live on this box (AES-GCM-SIV / age were not found). Octavo is still not for real secrets.";
+    if (state.engine === "n5") return n5;
     if (state.engine === "n4") return n4;
     if (state.engine === "n2") return n2;
     return vetted;
@@ -512,11 +532,17 @@
     crossBtn.disabled = state.engine === "vetted";
     const fmtRow = $("n4-format-row");
     if (fmtRow) fmtRow.hidden = state.engine !== "n4";
+    const fmtRow5 = $("n5-format-row");
+    if (fmtRow5) fmtRow5.hidden = state.engine !== "n5";
     hearBox.style.display = (state.engine === "n2" || state.engine === "n4") ? "block" : "none";
     const hearLabel = $("hear-label");
     const hearHint = $("hear-hint");
     const hearBtn = $("btn-hear");
-    if (state.engine === "n4") {
+    if (state.engine === "n5") {
+      keyLabel.textContent = "N5 seed (128-byte hex)";
+      keyEl.placeholder = "256 hex digits";
+      if (state.keys.n5_seed) keyEl.value = state.keys.n5_seed;
+    } else if (state.engine === "n4") {
       if (hearLabel) hearLabel.textContent = "Hear sealed blob (N4)";
       if (hearHint) hearHint.textContent = "Plays a display-only N4 earworm derived from the sealed blob (octavo-n4 music). It does not change the cipher.";
       if (hearBtn) hearBtn.textContent = "Hear sealed blob (N4)";
@@ -579,6 +605,7 @@
   function keyPayload() {
     const hex = currentKey();
     const engine = state.engine;
+    if (engine === "n5") return { engine, seed: hex, format: n5Format() };
     if (engine === "n4") return { engine, seed: hex, format: n4Format() };
     if (engine === "vetted") return { engine, key: hex };
     // N2: 128-byte seed (256 hex) uses the v9 CLI; otherwise a v6 app key.
@@ -590,6 +617,7 @@
     clearStatus();
     try {
       const data = await api("/api/keygen", {});
+      state.keys.n5_seed = data.n5_seed || "";
       state.keys.n4_seed = data.n4_seed || "";
       state.keys.n2_app = data.n2_app || "";
       state.keys.n2_seed = data.n2_seed || "";
@@ -624,6 +652,10 @@
     // (the other engine should reject the blob, not the key type). For N3
     // we need a 128-byte seed; fall back to the generated N3 seed if the
     // current box holds an N2 app key.
+    if (engine === "n5" && payload.seed === undefined) {
+      payload.seed = state.keys.n5_seed || currentKey();
+      delete payload.key;
+    }
     if (engine === "n4" && payload.seed === undefined) {
       payload.seed = state.keys.n4_seed || currentKey();
       delete payload.key;
@@ -914,6 +946,7 @@
         data_b64: fileState.blobB64,
         ad: $("file-ad").value,
       });
+      if (other === "n5" && !payload.seed) payload.seed = state.keys.n5_seed || currentKey();
       if (other === "n4" && !payload.seed) payload.seed = state.keys.n4_seed || currentKey();
       if (other === "n3" && !payload.seed) payload.seed = state.keys.n3_seed || currentKey();
       if (other === "n2" && !payload.key && !payload.seed) payload.key = state.keys.n2_app || currentKey();
@@ -997,7 +1030,9 @@
     _applyEngine();
     const fileNote = $("file-engine-note");
     if (!fileNote) return;
-    if (state.engine === "n4") {
+    if (state.engine === "n5") {
+      fileNote.textContent = "N5 files use the official octavo-n5 CLI. Default is SN5F v1 (chunked 0x2E POLYVAL-SIV, .n5f). Choose 0x32 streaming for a raw SN5C/ 0x32 blob (.n5s). A 128-byte seed and optional associated data are required. N5 cannot open N4, N2 or N3 files. N5 has had no outside review.";
+    } else if (state.engine === "n4") {
       fileNote.textContent = "N4 files use the official octavo-n4 CLI. Default is SN4F v1 (chunked 0x1C, .n4f). Choose 0x22 streaming for a raw SN4C/ 0x22 blob (.n4s). A 128-byte seed and optional associated data are required. N4 cannot open N2 or N3 files.";
     } else if (state.engine === "n2") {
       fileNote.textContent = "N2 files use the v9 rehearsal stream via the official octavo CLI. A 32-byte app key is expanded to a 128-byte seed. Associated data is supported. Downloads use the .oct suffix.";

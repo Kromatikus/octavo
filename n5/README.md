@@ -1,4 +1,4 @@
-# Octavo N5 (draft `n5-trim`)
+# Octavo N5 (lead version)
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
@@ -6,8 +6,10 @@ N5 is N4 with the parts that earned no credit in the bound taken out. Same 16 ro
 1024-bit block, 128-byte seed and linear layers. Changes: plain fixed SM4 S-boxes, no bow,
 a simpler key schedule (round key + bridge tags only), one SIV mode (0x2E POLYVAL-SIV)
 plus streaming (0x32). New domain `SN5C/` + `0x25`, container `SN5F/` v1, CLI `octavo-n5`.
-It shares no keys, labels or formats with N4, and N4 (`n4/`) is untouched. Full design and
-reasons: [SPEC.md](SPEC.md). Container format: [cli/FORMAT.md](cli/FORMAT.md).
+It shares no keys, labels or formats with N4, and N4 (`n4/`) is untouched, frozen and still
+supported. **N5 cannot read N4 files** (use `octavo-n4` for those). N5 is the lead version of the
+repository, but it has had **no outside review** and its bounds past one round are solver results,
+not proofs. Full design and reasons: [SPEC.md](SPEC.md). Container format: [cli/FORMAT.md](cli/FORMAT.md).
 
 ## Layout
 
@@ -38,6 +40,8 @@ n5/tools/verify.sh                                           # everything below
 Rust crate 111 passed + 1 ignored bench (default and `--features lab`); CLI cargo tests 20;
 `cli_test.sh` 110 checks; Python KATs 77; backend identity check 8,068 comparisons, 0 mismatches
 (every backend vs the constant-time and table references); zero warnings under `-D warnings`.
+The local playground (`playground/`) also covers N5: text, SN5F and 0x32 files, tamper and
+cross-version rejection, and an 18-vector Check suite (Python reference).
 
 ## Speed, N4 vs N5 (same harness, same box: 8 cores, AVX-512/GFNI, `n5/tools/bench_results/`)
 
@@ -68,4 +72,4 @@ one round and +150 bits per added round at 6 bits per box. Only round 1 is prove
 ## Honest verdict
 
 N5 is a simplification and a speedup, not a proven strengthening, and has had much less attack
-time than N4. **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+time than N4 and no outside review. **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**

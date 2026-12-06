@@ -4,10 +4,10 @@
 
 Each version keeps its own specification next to its code:
 
-- **N5** (newest draft): [n5/SPEC.md](n5/SPEC.md), container and CLI formats in
+- **N5** (lead version; no outside review, bounds past 1 round are solver results, not proofs): [n5/SPEC.md](n5/SPEC.md), container and CLI formats in
   [n5/cli/FORMAT.md](n5/cli/FORMAT.md). Block domain `SN5C/` + `0x25`; modes 0x2E
   POLYVAL-SIV and 0x32 POLYVAL-SIV-STREAM; file container `SN5F/` v1.
-- **N4** (stable, unchanged): [n4/SPEC.md](n4/SPEC.md), formats in
+- **N4** (frozen, unchanged, kept alongside N5; N5 cannot read N4 files): [n4/SPEC.md](n4/SPEC.md), formats in
   [n4/cli/FORMAT.md](n4/cli/FORMAT.md). The N3 design note N4 grew out of is
   [n4/spec/N4_SPEC.md](n4/spec/N4_SPEC.md) (renamed from `N3_SPEC.md`).
 - **N2** (legacy, archived): [archive/n2/SPEC.md](archive/n2/SPEC.md). This was the

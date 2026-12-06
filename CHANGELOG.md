@@ -6,7 +6,32 @@ list of every historical revision; the N2 history remains in
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-## Unreleased — n5-trim (N5 draft, local branch)
+## Unreleased — N5 becomes the lead version
+
+- **N5 is now the lead version on `main`.** `README.md`, `SPEC.md`, `SECURITY.md`,
+  `CONTRIBUTING.md` and the N5 docs say so. N4 is kept alongside it, frozen and
+  still supported through `octavo-n4`; N2 stays archived in `archive/n2/`.
+  **N5 cannot read N4 files** (it refuses them with a clear error), and N4
+  refuses N5 files; there is no converter. N5 has had no outside review, and its
+  active-S-box bounds past one round are solver results, not proofs.
+- **Playground covers N5** (new default tab): text and file seal/open for SN5F
+  (default, 0x2E chunks, `.n5f`) and 0x32 streaming (`.n5s`), 1-bit-flip and
+  header views, N4 and N5 reject each other's blobs with a specific message,
+  `/api/keygen` returns `n5_seed`, N5 has no Hear (no `music`), and the Check tab
+  has an N5 suite of 18 published vectors (6 block, 6 0x2E, 6 0x32; Python
+  reference). `OCTAVO_N5_BIN` overrides the CLI path. `playground/test_app.py` goes
+  from 27 to 35 checks; the 27 existing checks are unchanged.
+- **Stale links fixed** in the archived N2 docs (`archive/n2/{README,SECURITY,SPEC,
+  ATTACKS,LINER_NOTES}.md`: `n4/…` and `playground/…` now resolve from
+  `archive/n2/`) and in older CHANGELOG entries (`rust/` and `analysis/` now point
+  into `archive/n2/`). Every relative link in every tracked markdown file now
+  resolves.
+- **N4 unchanged**: no N4 code, vectors, formats or outputs changed; the only N4
+  edits are docs wording (this status note in `n4/README.md`).
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
+## Unreleased — n5-trim (N5 trim, built on a branch)
 
 - **New: N5** in [`n5/`](n5/). A trimmed N4: same 16 rounds, 1024-bit block and
   linear layers (chord, shell bridges, triplets, folded cross, tie), but plain
@@ -100,7 +125,7 @@ list of every historical revision; the N2 history remains in
   code is no longer in the tree; leftover `SN3C/` / `SN3F/` files are rejected
   with a clear error. Legacy N2 and vetted AES-GCM-SIV still work.
 - README.md now leads with N4. N2 (`sneak_n2.py`, `octavo.py`, and the
-  [`rust/`](rust/) `octavo` CLI) is described as legacy but still available.
+  [`rust/`](archive/n2/rust/) `octavo` CLI) is described as legacy but still available.
   No N2 cipher, format, or sneak-staff picture was changed.
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
@@ -137,7 +162,7 @@ list of every historical revision; the N2 history remains in
 
 - Added the experimental N3 lab snapshot (`octavo_n3_004`) under `n3/` (now [`n4/`](n4/))
   (block format `SN3C/` 0x1B, authenticated format `SN3C/` 0x1C, N3-PMAC-SIV).
-  **N2 remains the default** (`sneak_n2.py`, `octavo.py`, [`rust/`](rust/)).
+  **N2 remains the default** (`sneak_n2.py`, `octavo.py`, [`rust/`](archive/n2/rust/)).
   No existing N2 code or formats were changed.
 - N3 is a new cipher and a new blob format. It does not open N2 v6 / v7 / v9
   (`SN2`) data, and N2 does not open N3 data. Existing users who want to try N3
@@ -150,14 +175,14 @@ list of every historical revision; the N2 history remains in
 
 ## 2026-11-22
 
-- Published a byte-compatible [Rust port](rust/) and the `octavo` CLI in
+- Published a byte-compatible [Rust port](archive/n2/rust/) and the `octavo` CLI in
   `rust/` on GitHub (commit `afa6659`), including `hear --midi` and
   `hear --sid` / `--sid-wav` (C64 SID). The cipher and formats are unchanged
   versus `sneak_n2.py` SHA-256 `19181bc1…e71eee`.
 - In-house dudect timing tests: no evidence of a leak in the data path, tag
   compares, streaming open, or the VPSLLVW bow rotation; expected flags for
   key-schedule rejection sampling, valid-vs-tampered early exit, and a known
-  many-key cache effect on `gfni-simd`. See [rust/dudect/REPORT.md](rust/dudect/REPORT.md).
+  many-key cache effect on `gfni-simd`. See [rust/dudect/REPORT.md](archive/n2/rust/dudect/REPORT.md).
 - Fresh-clone fixes: test scripts and Python cross-compat use this
   repository's `sneak_n2.py` (or `$OCTAVO_PY_DIR`) instead of a machine-local
   path; `tools/run_all.sh` checks the committed `diff_random.json` fixture
@@ -168,7 +193,7 @@ list of every historical revision; the N2 history remains in
 - Independent checker in `independent_check/`, written from [SPEC.md](SPEC.md)
   alone, rebuilds all 79 score-v11 vectors and the 6 app vectors. Cipher unchanged.
 - In-house reduced-round tests and automated trail search reports in
-  [analysis/](analysis/). Cipher unchanged.
+  [analysis/](archive/n2/analysis/). Cipher unchanged.
 
 ## 2026-11-15
 

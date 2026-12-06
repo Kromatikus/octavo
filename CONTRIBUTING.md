@@ -16,18 +16,22 @@ what the self-checks do and do not guarantee.
 There is no CI on this repository yet. Please run the tests locally before
 opening a pull request.
 
-N5 (newest draft) and N4 (stable), with rustc 1.100 and `RUSTFLAGS=-D warnings`:
+N5 (lead version) and N4 (frozen), with rustc 1.100 and `RUSTFLAGS=-D warnings`:
 
 ```bash
 n5/tools/verify.sh
 n4/tools/verify.sh
 ```
 
-Playground:
+Playground (needs the N5, N4 and N2 CLIs built; see `playground/README.md`):
 
 ```bash
-python3 -B playground/test_app.py
+python3 -B playground/test_app.py     # 35 checks
 ```
+
+Before opening a pull request that touches markdown, check that relative links
+still resolve (every relative link in every tracked `.md` file should point at
+an existing file).
 
 Legacy N2 (archived in `archive/n2/`; not part of the default verify). Python
 3.10+ with numpy, Rust 1.89 or newer:

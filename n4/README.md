@@ -28,8 +28,9 @@ lab cipher with music theming, not as something to protect real secrets.
 The user-facing command is `octavo-n4`. `n3file` is a compatibility alias for
 the same binary, so older scripts keep working. **Deprecated:** the `n3file`
 alias and the lab tool name `n3aead` are kept (unchanged) for old scripts, but
-new scripts should call `octavo-n4`. The newer N5 draft lives in
-[`../n5/`](../n5/) with its own `octavo-n5` binary and no aliases.
+new scripts should call `octavo-n4`. N5, the lead version of this repository, lives in
+[`../n5/`](../n5/) with its own `octavo-n5` binary and no aliases. N4 stays here, frozen,
+for existing N4 files (N5 cannot read them).
 
 ```bash
 export PATH="/home/box/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"

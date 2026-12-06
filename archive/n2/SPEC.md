@@ -1,7 +1,7 @@
 # Octavo specification (legacy N2)
 
 The primary cipher in this repository is now **N4**. Its specification is
-[n4/SPEC.md](n4/SPEC.md). The rest of this file is the specification of the
+[n4/SPEC.md](../../n4/SPEC.md). The rest of this file is the specification of the
 legacy N2 cipher (`sneak_n2.py` / [`rust/`](rust/)).
 
 ## Current live revision — rehearsal-honest2 (2026-11-15, not frozen)
@@ -2602,7 +2602,7 @@ schedule = stream("K"), consumed in order:
 | Block | 512 bits | 1024 bits |
 
 - A trail with k active S-boxes has probability at most 2⁻²ᵏ in 4-bit N2 but 2⁻⁶ᵏ in 8-bit N2. For the same count of active boxes that is 3× more "bits of cost" per box, and roughly 2× more per linear-bias box (piling-up).
-- This is the main margin improvement. *(Written before the trail searches. Active S-boxes have since been counted: see [`analysis/`](analysis/) for N2 and [`n4/ATTACKS.md`](n4/ATTACKS.md) for N4.)* At the time of writing no concrete bound was claimed.
+- This is the main margin improvement. *(Written before the trail searches. Active S-boxes have since been counted: see [`analysis/`](analysis/) for N2 and [`n4/ATTACKS.md`](../../n4/ATTACKS.md) for N4.)* At the time of writing no concrete bound was claimed.
 
 ## 4. Mix layers (on bytes)
 **Two-cell mix** (the user's original from test1), now **mod 256**:

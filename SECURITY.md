@@ -14,7 +14,10 @@ Version notes:
   (what the bound does and does not cover). N5 removes the keyed S-box wraps and
   the bow from N4; neither earned credit in N4's bound, so N5's bound is the
   same S-box-only argument, but N5 has had far less in-house attack time than N4.
-- **N4**: [n4/SECURITY.md](n4/SECURITY.md) and [n4/ATTACKS.md](n4/ATTACKS.md).
+  N5 is the lead version but **has had no outside review**, and its bounds past
+  one round are solver results (CP-SAT best found), not proofs. The key schedule
+  and related-key behaviour are not covered by the bound.
+- **N4** (frozen, kept alongside N5): [n4/SECURITY.md](n4/SECURITY.md) and [n4/ATTACKS.md](n4/ATTACKS.md).
 - **N2** (legacy): [archive/n2/SECURITY.md](archive/n2/SECURITY.md).
 
 ## Reporting

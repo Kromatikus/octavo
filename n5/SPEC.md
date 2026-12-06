@@ -1,4 +1,4 @@
-# Octavo N5 specification (draft `n5-trim`)
+# Octavo N5 specification (lead version)
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 

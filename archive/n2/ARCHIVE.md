@@ -10,7 +10,12 @@ still shows its history. No file content changed except this note, the
 - `README.md`, `SPEC.md`, `SECURITY.md`, `ATTACKS.md`, `LINER_NOTES.md`, `SNAPSHOT.md`
   are the root docs as they were at `c98149a`. The N2 test suite reads them, so
   they are kept verbatim; their links assume the old root layout (for example
-  `n4/` is now `../../n4/` and `logo.png` is `../../logo.png`).
+  `n4/` is now `../../n4/` and `logo.png` is `../../logo.png`). The relative
+  links to `n4/…` and `playground/…` in those docs were rewritten to
+  `../../n4/…` and `../../playground/…` so they resolve from here (link targets
+  only; no other text changed). The prose in them still calls N4 the primary
+  version, as it did at `c98149a`; N5 is now the lead version (see
+  [`../../README.md`](../../README.md)).
 - The relative layout inside this folder is unchanged (`sneak_n2.py`, `score/`,
   `rust/`, `independent_check/`, `analysis/`, ...), so scripts that locate files
   relative to themselves keep working from here.

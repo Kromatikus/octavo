@@ -42,6 +42,10 @@ N4_CLI_BUILD_CMD = (
     "&& export RUSTFLAGS=\"-D warnings\" "
     "&& cargo build --release --manifest-path n4/cli/Cargo.toml"
 )
+N5_ROOT = REPO_ROOT / "n5"
+N5_BLOCK = N5_ROOT / "vectors" / "n5_block_vectors.json"
+N5_AEAD_2E = N5_ROOT / "vectors" / "aead_n5_vectors.txt"
+N5_STREAM_32 = N5_ROOT / "vectors" / "aead_stream_n5_kats.txt"
 N4_BACKENDS = ("avx512gfni", "avx2gfni", "avx2", "portable")
 N4_SIZE_CODES = (32768, 65536, 131072, 262144)
 
@@ -532,6 +536,180 @@ def run_n4_0x22() -> dict[str, Any]:
     }
 
 
+def _n5_import():
+    """Import the slow Python N5 references (n5/python). Names differ from N4's, so both can coexist."""
+    py_dir = str(N5_ROOT / "python")
+    if py_dir not in sys.path:
+        sys.path.insert(0, py_dir)
+    import octavo_n5 as n5  # type: ignore
+    import aead_ref_n5 as ref  # type: ignore
+    return n5, ref
+
+
+def _n5_missing(suite: str, label: str, path: Path, t0: float, expected: int) -> dict[str, Any]:
+    return {
+        "suite": suite,
+        "label": label,
+        "ok": False,
+        "passed": 0,
+        "failed": 1,
+        "total": 0,
+        "expected": expected,
+        "elapsed_ms": _ms(t0),
+        "error": f"{path.relative_to(REPO_ROOT)} is missing",
+    }
+
+
+def _n5_result(suite: str, label: str, cases: list[dict[str, Any]], expected: int, t0: float, **extra: Any) -> dict[str, Any]:
+    passed = sum(1 for c in cases if c["ok"])
+    failed = len(cases) - passed
+    out = {
+        "suite": suite,
+        "label": label,
+        "ok": failed == 0 and passed == expected,
+        "passed": passed,
+        "failed": failed,
+        "total": passed + failed,
+        "expected": expected,
+        "elapsed_ms": _ms(t0),
+        "cases": cases if failed else [{"id": c["id"], "ok": True} for c in cases],
+    }
+    out.update(extra)
+    return out
+
+
+def run_n5_block() -> dict[str, Any]:
+    """N5 block-cipher KATs from n5/vectors/n5_block_vectors.json via n5/python/octavo_n5.py
+    (encrypt and decrypt per vector)."""
+    t0 = time.perf_counter()
+    label = "N5 block KATs (octavo_n5.py)"
+    if not N5_BLOCK.is_file():
+        return _n5_missing("n5_block", label, N5_BLOCK, t0, 6)
+    cases: list[dict[str, Any]] = []
+    try:
+        n5, _ref = _n5_import()
+        data = json.loads(N5_BLOCK.read_text(encoding="utf-8"))
+        rows = data.get("vectors") or []
+        for v in rows:
+            name = v.get("name") or f"block-{len(cases) + 1}"
+            note = ""
+            ok = False
+            try:
+                seed, nonce, pt, want = (bytes.fromhex(v[k]) for k in ("seed", "nonce", "pt", "ct"))
+                c = n5.Cipher(seed, nonce)
+                if c.encrypt_block(pt) != want:
+                    note = "ciphertext mismatch"
+                elif c.decrypt_block(want) != pt:
+                    note = "decrypt mismatch"
+                else:
+                    ok = True
+            except Exception as e:
+                note = str(e)
+            cases.append({"id": name, "ok": ok, "note": note, "backend": "python"})
+        expected = len(rows)
+    except Exception as e:
+        return {**_n5_missing("n5_block", label, N5_BLOCK, t0, 6), "error": str(e)}
+    return _n5_result("n5_block", label, cases, expected if expected else 6, t0)
+
+
+def run_n5_0x2e() -> dict[str, Any]:
+    """N5 0x2E POLYVAL-SIV AEAD KATs via the Python reference (seal == blob, open round-trips,
+    a flipped last byte is rejected). The Rust crate is checked against the same file by
+    n5/tools/verify.sh; this suite does not run it."""
+    t0 = time.perf_counter()
+    label = "N5 0x2E AEAD vectors (aead_ref_n5.py)"
+    if not N5_AEAD_2E.is_file():
+        return _n5_missing("n5_0x2e", label, N5_AEAD_2E, t0, 6)
+    cases: list[dict[str, Any]] = []
+    try:
+        _n5, ref = _n5_import()
+        rows = [ln for ln in N5_AEAD_2E.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+        for i, line in enumerate(rows):
+            note = ""
+            ok = False
+            try:
+                seed, nonce, ad, msg, blob = (_hex_dash(x) for x in line.split())
+                a = ref.AeadPv(seed)
+                if blob[:6] != b"SN5C/\x2e":
+                    note = "blob missing SN5C/ 0x2E prefix"
+                elif a.seal(nonce, ad, msg) != blob:
+                    note = "seal mismatch"
+                elif a.open(ad, blob) != msg:
+                    note = "open mismatch"
+                else:
+                    bad = bytearray(blob)
+                    bad[-1] ^= 1
+                    if a.open(ad, bytes(bad)) is not None:
+                        note = "tampered blob was accepted"
+                    else:
+                        ok = True
+            except Exception as e:
+                note = str(e)
+            cases.append({"id": f"aead-2e-{i}", "ok": ok, "note": note, "backend": "python"})
+        expected = len(rows)
+    except Exception as e:
+        return {**_n5_missing("n5_0x2e", label, N5_AEAD_2E, t0, 6), "error": str(e)}
+    return _n5_result("n5_0x2e", label, cases, expected if expected else 6, t0)
+
+
+def run_n5_0x32() -> dict[str, Any]:
+    """N5 0x32 streaming KATs via the Python reference: blob length and SHA-256 digest."""
+    import hashlib
+
+    t0 = time.perf_counter()
+    label = "N5 0x32 stream vectors (aead_ref_n5.py)"
+    if not N5_STREAM_32.is_file():
+        return _n5_missing("n5_0x32", label, N5_STREAM_32, t0, 6)
+    cases: list[dict[str, Any]] = []
+
+    def kat_msg(n: int, salt: int) -> bytes:
+        # Same deterministic message generator as n5/python/test_octavo_n5.py.
+        return bytes(((i * 31) ^ salt ^ (i >> 8)) & 0xFF for i in range(n))
+
+    try:
+        _n5, ref = _n5_import()
+        lines = N5_STREAM_32.read_text(encoding="utf-8").splitlines()
+        seed = bytes.fromhex(next(ln for ln in lines if ln.startswith("# seed "))[7:].strip())
+        a = ref.AeadStream(seed)
+        rows = [ln for ln in lines if ln.strip() and not ln.startswith("#")]
+        for i, line in enumerate(rows):
+            note = ""
+            ok = False
+            try:
+                code, ln, salt, ad, nonce, blen, digest = line.split()
+                blob = a.seal_with_code(_hex_dash(nonce), _hex_dash(ad), kat_msg(int(ln), int(salt)), int(code))
+                if blob[:6] != b"SN5C/\x32":
+                    note = "blob missing SN5C/ 0x32 prefix"
+                elif len(blob) != int(blen):
+                    note = f"length {len(blob)} != {blen}"
+                elif hashlib.sha256(blob).hexdigest() != digest:
+                    note = "sha256 mismatch"
+                else:
+                    ok = True
+            except Exception as e:
+                note = str(e)
+            cases.append({"id": f"stream-32-{i}", "ok": ok, "note": note, "backend": "python"})
+        expected = len(rows)
+    except Exception as e:
+        return {**_n5_missing("n5_0x32", label, N5_STREAM_32, t0, 6), "error": str(e)}
+    return _n5_result("n5_0x32", label, cases, expected if expected else 6, t0)
+
+
+def run_n5() -> dict[str, Any]:
+    t0 = time.perf_counter()
+    suites = [run_n5_block(), run_n5_0x2e(), run_n5_0x32()]
+    return {
+        "suite": "n5",
+        "label": "N5 vector suites (block + 0x2E + 0x32; Python reference)",
+        "ok": all(s.get("ok") for s in suites),
+        "passed": sum(s.get("passed", 0) for s in suites),
+        "failed": sum(s.get("failed", 0) for s in suites),
+        "total": sum(s.get("total", 0) for s in suites),
+        "elapsed_ms": _ms(t0),
+        "suites": suites,
+    }
+
+
 def run_n4() -> dict[str, Any]:
     t0 = time.perf_counter()
     suites = [run_n4_block(), run_n4_0x1c(), run_n4_0x22()]
@@ -556,8 +734,16 @@ def run_suite(name: str) -> dict[str, Any]:
     if name in ("n3", "n3_aead", "n3-004"):
         raise ValueError(
             "the N3 004 vector suite was removed; N3 is no longer in this playground. "
-            "Use n4, n2_app, n2_score, or all. Previous N3 remains in git history at a1b378a."
+            "Use n5, n4, n2_app, n2_score, or all. Previous N3 remains in git history at a1b378a."
         )
+    if name in ("n5", "n5_all", "n5-kats"):
+        return run_n5()
+    if name in ("n5_block", "n5-block"):
+        return run_n5_block()
+    if name in ("n5_0x2e", "n5_aead", "n5-2e"):
+        return run_n5_0x2e()
+    if name in ("n5_0x32", "n5_stream", "n5-32"):
+        return run_n5_0x32()
     if name in ("n4", "n4_all", "n4-kats"):
         return run_n4()
     if name in ("n4_block", "n4-block"):
@@ -568,8 +754,9 @@ def run_suite(name: str) -> dict[str, Any]:
         return run_n4_0x22()
     if name in ("all", ""):
         t0 = time.perf_counter()
+        n5 = run_n5()
         n4 = run_n4()
-        suites = [run_n2_app(), run_n2_score()] + list(n4.get("suites") or [n4])
+        suites = [run_n2_app(), run_n2_score()] + list(n5.get("suites") or [n5]) + list(n4.get("suites") or [n4])
         return {
             "suite": "all",
             "label": "All vector suites",
@@ -580,7 +767,7 @@ def run_suite(name: str) -> dict[str, Any]:
             "elapsed_ms": _ms(t0),
             "suites": suites,
         }
-    raise ValueError(f"unknown vector suite {name!r} (try n2_app, n2_score, n4, or all)")
+    raise ValueError(f"unknown vector suite {name!r} (try n2_app, n2_score, n5, n4, or all)")
 
 
 if __name__ == "__main__":

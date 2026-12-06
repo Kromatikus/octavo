@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Automated checks for the Octavo playground (Piece 1).
 
-Starts server.py on an ephemeral localhost port, exercises N4 / N2 / vetted
+Starts server.py on an ephemeral localhost port, exercises N5 / N4 / N2 / vetted
 paths (text, files, and published vectors), and shuts the server down cleanly.
 
 Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
@@ -739,6 +739,280 @@ def main() -> int:
         check("N4 SN4F and 0x22 file round-trips; tamper and leftover N3 file rejected", file_n4_roundtrip)
         check("N4 earworm from a sealed blob is a valid WAV", n4_hear)
         check("Vector runner: N4 block + 0x1C + 0x22", vectors_n4)
+
+
+        # ------------------------------------------------------------------
+        # N5 (lead version): text, files, streaming, rejections, vectors.
+        # ------------------------------------------------------------------
+        def n5_info_and_ui():
+            st, info = http("GET", f"{base}/api/info")
+            expect(st == 200 and info.get("default_engine") == "n5", f"N5 should be the default engine: {info.get('default_engine')}")
+            n5i = info.get("n5") or {}
+            expect(n5i.get("formats") and n5i.get("available"), f"N5 info missing or CLI not built: {n5i}")
+            expect(n5i.get("music") is False, "N5 has no music feature")
+            expect("outside review" in n5i.get("note", ""), "N5 note should state it has had no outside review")
+            expect(info["n4"].get("available"), "N4 should still be available alongside N5")
+            expect("n5" in info.get("file", {}), "N5 file note missing from /api/info")
+            req = urllib.request.Request(f"{base}/", headers={"Accept": "text/html"})
+            with urllib.request.urlopen(req, timeout=5) as res:
+                html = res.read().decode("utf-8")
+            expect('id="tab-n5"' in html and 'id="tab-n4"' in html, "N5 and N4 tabs missing")
+            expect('id="tab-n5" data-engine="n5" aria-selected="true"' in html, "N5 should be the default selected tab")
+            expect('id="tab-n4" data-engine="n4" aria-selected="false"' in html, "N4 should no longer be selected by default")
+            expect('id="n5-format"' in html and 'data-suite="n5"' in html, "N5 format select / vector button missing")
+            st, data = http("POST", f"{base}/api/keygen", {})
+            expect(st == 200 and len(bytes.fromhex(data["n5_seed"])) == 128, f"keygen n5_seed missing: {data}")
+            expect(set(bytes.fromhex(data["n5_seed"])) != {0}, "n5_seed was all-zero")
+            expect(data["n5_seed"] != data["n4_seed"], "n5 and n4 seeds should be independent")
+
+        def n5_roundtrip():
+            keys = keygen.cache
+            st, sealed = http("POST", f"{base}/api/seal", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "plaintext": "N5 playground hello",
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n5 seal failed: {st} {sealed}")
+            blob = bytes.fromhex(sealed["blob_hex"])
+            expect(blob.startswith(b"SN5F/"), f"N5 SN5F magic missing: {blob[:8]!r}")
+            expect(sealed["header"]["magic"] == "SN5F/" and sealed["header"]["format"] == "SN5F", f"bad header {sealed['header']}")
+            expect(sealed["header"]["engine"] == "n5", "header engine label")
+            expect(sealed["header"]["overhead"] == 58, f"SN5F overhead should be 26+32=58: {sealed['header']}")
+            expect(len(blob) == len("N5 playground hello") + 58, f"unexpected SN5F length {len(blob)}")
+            st, opened = http("POST", f"{base}/api/open", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "blob_hex": sealed["blob_hex"],
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and opened.get("ok"), f"n5 open failed: {st} {opened}")
+            expect(opened.get("plaintext") == "N5 playground hello", f"plaintext mismatch: {opened}")
+            # /api/flip and header auto-parse work on an N5 blob (default engine selection not needed).
+            n5_roundtrip.blob = sealed["blob_hex"]
+            n5_roundtrip.seed = keys["n5_seed"]
+            # Empty message round-trips too.
+            st, e1 = http("POST", f"{base}/api/seal", {"engine": "n5", "seed": keys["n5_seed"], "plaintext": ""})
+            expect(st == 200 and e1.get("ok"), f"empty n5 seal failed: {st} {e1}")
+            st, e2 = http("POST", f"{base}/api/open", {"engine": "n5", "seed": keys["n5_seed"], "blob_hex": e1["blob_hex"]})
+            expect(st == 200 and e2.get("plaintext_hex") == "", f"empty n5 round-trip failed: {e2}")
+
+        def n5_0x32_roundtrip():
+            keys = keygen.cache
+            msg = "N5 0x32 playground hello"
+            st, sealed = http("POST", f"{base}/api/seal", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "plaintext": msg,
+                "ad": "from:ohlo",
+                "format": "0x32",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n5 0x32 seal failed: {st} {sealed}")
+            blob = bytes.fromhex(sealed["blob_hex"])
+            expect(blob.startswith(b"SN5C/") and blob[5] == 0x32, f"bad 0x32 header: {blob[:8]!r}")
+            expect(sealed["header"]["format"] == "0x32" and sealed["header"]["magic"] == "SN5C/", f"bad header {sealed['header']}")
+            # header(23) + one segment (tag 32 + ct) + final tag(32)
+            expect(len(blob) == 23 + 32 + len(msg) + 32, f"unexpected 0x32 length {len(blob)}")
+            st, opened = http("POST", f"{base}/api/open", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "blob_hex": sealed["blob_hex"],
+                "ad": "from:ohlo",
+            })
+            expect(st == 200 and opened.get("plaintext") == msg, f"0x32 open failed: {opened}")
+            n5_0x32_roundtrip.blob = sealed["blob_hex"]
+            # A flipped final tag must be rejected.
+            st, flipped = http("POST", f"{base}/api/flip", {"blob_hex": sealed["blob_hex"], "target": "tag"})
+            expect(st == 200 and flipped.get("ok") and flipped.get("section") == "tag", f"0x32 flip failed: {flipped}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "blob_hex": flipped["blob_hex"], "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"flipped 0x32 blob should fail: {st} {data}")
+
+        def n5_tamper_wrong_key_and_bad_keys():
+            st, flipped = http("POST", f"{base}/api/flip", {"blob_hex": n5_roundtrip.blob, "target": "tag"})
+            expect(st == 200 and flipped.get("ok"), f"n5 flip failed: {st} {flipped}")
+            a = bytes.fromhex(n5_roundtrip.blob)
+            b = bytes.fromhex(flipped["blob_hex"])
+            diffs = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+            expect(len(diffs) == 1 and (a[diffs[0]] ^ b[diffs[0]]).bit_count() == 1, "n5 flip was not a single bit")
+            for label, blob_hex, seed, ad in (
+                ("flipped tag", flipped["blob_hex"], n5_roundtrip.seed, "from:ohlo"),
+                ("AD mismatch", n5_roundtrip.blob, n5_roundtrip.seed, "from:eve"),
+            ):
+                st, data = http("POST", f"{base}/api/open", {"engine": "n5", "seed": seed, "blob_hex": blob_hex, "ad": ad})
+                expect(st >= 400 and data.get("ok") is False, f"N5 {label} should fail: {st} {data}")
+            st, keys2 = http("POST", f"{base}/api/keygen", {})
+            expect(st == 200 and keys2["n5_seed"] != n5_roundtrip.seed, "second keygen reused the N5 seed")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys2["n5_seed"], "blob_hex": n5_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"wrong N5 key should fail: {st} {data}")
+            # Seeds that are all-zero / the wrong length / empty are rejected before the CLI runs.
+            for name, seed, kind in (("all-zero", "00" * 128, "all-zero"), ("wrong length", "ab" * 16, "length")):
+                st, data = http("POST", f"{base}/api/seal", {"engine": "n5", "seed": seed, "plaintext": "x"})
+                expect(st >= 400 and data.get("ok") is False, f"N5 {name} seed should be rejected: {st} {data}")
+                err = data.get("error", "").lower()
+                expect(kind in err or ("wrong" in err and kind == "length"), f"N5 {name}: unexpected wording {data}")
+            st, data = http("POST", f"{base}/api/seal", {"engine": "n5", "plaintext": "x"})
+            expect(st >= 400 and data.get("ok") is False and "seed" in data.get("error", "").lower(), f"missing N5 seed: {data}")
+            st, data = http("POST", f"{base}/api/seal", {"engine": "n5", "seed": keys2["n5_seed"], "plaintext": "x", "format": "0x99"})
+            expect(st >= 400 and data.get("ok") is False and "format" in data.get("error", "").lower(), f"bad N5 format: {data}")
+
+        def n5_n4_cross_rejection():
+            keys = keygen.cache
+            # N5 blob into N4 (text), and N4 blob into N5 (text): clear, specific errors, never an auth-failure disguise.
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4", "seed": keys["n4_seed"], "blob_hex": n5_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N4 should reject an N5 blob: {st} {data}")
+            low = data.get("error", "").lower()
+            expect("n5" in low and "sn5" in low and "cannot open" in low, f"unclear N4-rejects-N5 error: {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n4", "seed": keys["n4_seed"], "blob_hex": n5_0x32_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and "n5" in data.get("error", "").lower(), f"N4 should reject an N5 0x32 blob: {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "blob_hex": n4_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N5 should reject an N4 blob: {st} {data}")
+            low = data.get("error", "").lower()
+            expect("n4" in low and "sn4" in low and "cannot open" in low, f"unclear N5-rejects-N4 error: {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "blob_hex": n4_0x22_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and "n4" in data.get("error", "").lower(), f"N5 should reject an N4 0x22 blob: {data}")
+            # N5 also rejects N2 and leftover N3 blobs; N2 rejects an N5 blob.
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "blob_hex": n2_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N5 should reject an N2 blob: {st} {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "blob_hex": leftover_n3_hex(), "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N5 should reject an N3 blob: {st} {data}")
+            st, data = http("POST", f"{base}/api/open", {
+                "engine": "n2", "key": n2_roundtrip.key, "blob_hex": n5_roundtrip.blob, "ad": "from:ohlo",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N2 should reject an N5 blob: {st} {data}")
+            # Same seed bytes under N4 and N5 never interoperate (different cipher, labels and prefixes).
+            seed = keys["n5_seed"]
+            st, s4 = http("POST", f"{base}/api/seal", {"engine": "n4", "seed": seed, "plaintext": "same seed"})
+            st5, s5 = http("POST", f"{base}/api/seal", {"engine": "n5", "seed": seed, "plaintext": "same seed"})
+            expect(st == 200 and st5 == 200, f"same-seed seals failed: {s4} {s5}")
+            expect(s4["blob_hex"][:10] != s5["blob_hex"][:10], "N4 and N5 files must carry different magics")
+
+        def file_n5_roundtrip():
+            keys = keygen.cache
+            st, sealed = http("POST", f"{base}/api/file/seal", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "filename": "sample.bin",
+                "data_b64": _b64(BINARY_MSG),
+                "ad": "file:n5",
+            })
+            expect(st == 200 and sealed.get("ok"), f"n5 file seal failed: {st} {sealed}")
+            blob = _unb64(sealed["blob_b64"])
+            expect(blob.startswith(b"SN5F/"), f"bad n5 file magic: {blob[:8]!r}")
+            expect(sealed["download_name"].endswith(".n5f"), sealed.get("download_name"))
+            st, opened = http("POST", f"{base}/api/file/open", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "filename": sealed["download_name"],
+                "data_b64": sealed["blob_b64"],
+                "ad": "file:n5",
+            })
+            expect(st == 200 and opened.get("ok"), f"n5 file open failed: {st} {opened}")
+            expect(_unb64(opened["plaintext_b64"]) == BINARY_MSG, "n5 file plaintext mismatch")
+            expect(opened["download_name"] == "sample.bin", f"opened name should drop .n5f: {opened['download_name']}")
+            st, flipped = http("POST", f"{base}/api/file/flip", {
+                "data_b64": sealed["blob_b64"], "target": "tag", "filename": "tampered.n5f",
+            })
+            expect(st == 200 and flipped.get("ok") and flipped["download_name"].endswith(".n5f"), f"n5 file flip failed: {st} {flipped}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "data_b64": flipped["blob_b64"], "ad": "file:n5",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"n5 flipped file should fail: {st} {data}")
+            # Wrong AD
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "data_b64": sealed["blob_b64"], "ad": "file:eve",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"n5 file AD mismatch should fail: {st} {data}")
+            # 0x32 file
+            st, sealed32 = http("POST", f"{base}/api/file/seal", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "filename": "sample.bin",
+                "data_b64": _b64(BINARY_MSG),
+                "ad": "file:n5",
+                "format": "0x32",
+            })
+            expect(st == 200 and sealed32.get("ok"), f"n5 0x32 file seal failed: {st} {sealed32}")
+            blob32 = _unb64(sealed32["blob_b64"])
+            expect(blob32.startswith(b"SN5C/") and blob32[5] == 0x32, f"bad 0x32 file header: {blob32[:8]!r}")
+            expect(sealed32["download_name"].endswith(".n5s"), sealed32.get("download_name"))
+            st, opened32 = http("POST", f"{base}/api/file/open", {
+                "engine": "n5",
+                "seed": keys["n5_seed"],
+                "filename": sealed32["download_name"],
+                "data_b64": sealed32["blob_b64"],
+                "ad": "file:n5",
+            })
+            expect(st == 200 and opened32.get("ok"), f"n5 0x32 file open failed: {opened32}")
+            expect(_unb64(opened32["plaintext_b64"]) == BINARY_MSG, "n5 0x32 file plaintext mismatch")
+            st, flipped32 = http("POST", f"{base}/api/file/flip", {
+                "data_b64": sealed32["blob_b64"], "target": "ciphertext", "filename": "t.n5s",
+            })
+            expect(st == 200 and flipped32["download_name"].endswith(".n5s"), f"0x32 file flip failed: {flipped32}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "data_b64": flipped32["blob_b64"], "ad": "file:n5",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"n5 0x32 flipped file should fail: {st} {data}")
+            # Cross-rejection of whole files, both ways, plus leftover N3.
+            st, n4f = http("POST", f"{base}/api/file/seal", {
+                "engine": "n4", "seed": keys["n4_seed"], "filename": "x.bin", "data_b64": _b64(BINARY_MSG), "ad": "file:n5",
+            })
+            expect(st == 200, f"n4 file seal for cross test failed: {n4f}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "data_b64": n4f["blob_b64"], "ad": "file:n5",
+            })
+            expect(st >= 400 and "n4" in data.get("error", "").lower() and "cannot open" in data.get("error", "").lower(),
+                   f"N5 should reject an N4 file clearly: {st} {data}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n4", "seed": keys["n4_seed"], "data_b64": sealed["blob_b64"], "ad": "file:n5",
+            })
+            expect(st >= 400 and "n5" in data.get("error", "").lower() and "cannot open" in data.get("error", "").lower(),
+                   f"N4 should reject an N5 file clearly: {st} {data}")
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "data_b64": leftover_n3_b64(), "ad": "file:n3",
+            })
+            expect(st >= 400 and data.get("ok") is False, f"N5 should reject an N3 file: {st} {data}")
+
+        def n5_hear_refused():
+            st, data = http("POST", f"{base}/api/hear", {"engine": "n5", "blob_hex": n5_roundtrip.blob})
+            expect(st >= 400 and data.get("ok") is False, f"N5 hear should be refused: {st} {data}")
+            low = data.get("error", "").lower()
+            expect("n5" in low and "no music" in low, f"clear N5-has-no-music error expected: {data}")
+
+        def vectors_n5():
+            st, data = http("POST", f"{base}/api/vectors/run", {"suite": "n5"}, timeout=180)
+            expect(st == 200 and data.get("ok"), f"n5 vectors failed: {st} {data}")
+            expect(data.get("failed") == 0 and data.get("total") == 18 and data.get("passed") == 18,
+                   f"n5 expected 18/18, got {data.get('passed')}/{data.get('total')}")
+            names = [x.get("suite") for x in data.get("suites", [])]
+            expect(names == ["n5_block", "n5_0x2e", "n5_0x32"], f"unexpected N5 suites {names}")
+            st, info = http("GET", f"{base}/api/vectors/info")
+            expect(any(x.get("id") == "n5" for x in info.get("suites", [])), "n5 suite missing from /api/vectors/info")
+            vectors_n5.detail = f"{data.get('passed')}/{data.get('total')} in {data.get('elapsed_ms')} ms"
+
+        check("N5 is the default engine in /api/info, UI tabs and keygen", n5_info_and_ui)
+        check("N5 SN5F text seal/open with matching AD", n5_roundtrip)
+        check("N5 0x32 text seal/open; flipped final tag is rejected", n5_0x32_roundtrip)
+        check("N5 tamper, AD mismatch, wrong key and bad seeds are rejected", n5_tamper_wrong_key_and_bad_keys)
+        check("N5 and N4 (and N2/N3) reject each other's blobs with clear errors", n5_n4_cross_rejection)
+        check("N5 SN5F and 0x32 file round-trips; tamper, AD, N4 and N3 files rejected", file_n5_roundtrip)
+        check("N5 hear is refused (no music feature)", n5_hear_refused)
+        check("Vector runner: N5 block + 0x2E + 0x32 (18/18)", vectors_n5)
 
         # Shut the server down via the token if we have it; otherwise terminate.
         if token:
