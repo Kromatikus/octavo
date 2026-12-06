@@ -1,0 +1,33 @@
+[package]
+name = "octavo-n5"
+version = "0.1.0"
+edition = "2021"
+description = "Octavo N5 block cipher (trimmed N4: plain SM4, no bow) and its two AEAD modes (homemade; not for real secrets)"
+publish = false
+license = "MIT"
+
+[lib]
+name = "octavo_n5"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Lab-only identity/speed tool (src/bin/n5speed.rs): cargo run --release --features lab --bin n5speed
+# The default build is the library only; the user CLI lives in ../cli.
+lab = []
+
+[dependencies]
+sha2 = "0.10"
+polyval = { version = "0.6", features = ["zeroize"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[[bin]]
+name = "n5speed"
+path = "src/bin/n5speed.rs"
+required-features = ["lab"]

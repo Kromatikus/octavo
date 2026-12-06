@@ -1,7 +1,3 @@
-# Keep Python sources and the published score byte-identical across checkouts.
-# A CRLF conversion of sneak_n2.py (or etudes.py / generate_score.py) would fail
-# `python3 score/generate_score.py --check-sha`.
+# Keep Python sources byte-identical across checkouts (LF only).
+# The legacy N2 rules (score/*.json -text) live in archive/n2/.gitattributes.
 *.py text eol=lf
-score/vectors.json -text
-score/nondemo-test-seed.txt -text
-score/app_vectors.json -text

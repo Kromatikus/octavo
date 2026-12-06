@@ -1,0 +1,9 @@
+bench-n4-vs-n5  seconds/case=1  threads(stream)=8
+backend: n4=avx512gfni n5=avx512gfni
+block encrypt (64-block batches, 1 thread): N4    265.5 MiB/s   N5    339.5 MiB/s   ratio 1.28x
+block decrypt (64-block batches, 1 thread): N4    248.4 MiB/s   N5    344.5 MiB/s   ratio 1.39x
+block encrypt (single block, 1 thread):     N4     37.4 MiB/s   N5     45.8 MiB/s   ratio 1.22x
+key setup (one Cipher::new):                N4    404.0 us      N5    253.3 us      ratio 1.59x faster
+SIV seal 1 MiB, 1 thread:  N4 0x1C PMAC-SIV   117.4 | N4 0x1E POLYVAL-SIV   223.2 | N5 0x2E POLYVAL-SIV   276.8 MiB/s
+stream seal 64 MiB, 8 threads: N4 0x22   1400.7 MiB/s   N5 0x32   1661.8 MiB/s   ratio 1.19x
+Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.

@@ -16,9 +16,10 @@ from typing import Any, Optional
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
-SCORE_APP = REPO_ROOT / "score" / "app_vectors.json"
-SCORE_VECS = REPO_ROOT / "score" / "vectors.json"
-IC_DIR = REPO_ROOT / "independent_check"
+N2_ROOT = REPO_ROOT / "archive" / "n2"  # legacy N2 lives in archive/n2/ since N5
+SCORE_APP = N2_ROOT / "score" / "app_vectors.json"
+SCORE_VECS = N2_ROOT / "score" / "vectors.json"
+IC_DIR = N2_ROOT / "independent_check"
 N4_ROOT = REPO_ROOT / "n4"
 N4_BLOCK = N4_ROOT / "vectors" / "n4mix_vectors.json"
 N4_AEAD_1C = N4_ROOT / "vectors" / "aead_n4mix_vectors.txt"
@@ -44,8 +45,8 @@ N4_CLI_BUILD_CMD = (
 N4_BACKENDS = ("avx512gfni", "avx2gfni", "avx2", "portable")
 N4_SIZE_CODES = (32768, 65536, 131072, 262144)
 
-# Import octavo / sneak_n2 from the repository root, not this folder.
-sys.path.insert(0, str(REPO_ROOT))
+# Import octavo / sneak_n2 from archive/n2/, not this folder.
+sys.path.insert(0, str(N2_ROOT))
 
 
 def _ms(t0: float) -> int:

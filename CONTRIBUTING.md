@@ -16,20 +16,11 @@ what the self-checks do and do not guarantee.
 There is no CI on this repository yet. Please run the tests locally before
 opening a pull request.
 
-N4 (primary), from `n4/` with rustc 1.100 and `RUSTFLAGS=-D warnings`:
+N5 (newest draft) and N4 (stable), with rustc 1.100 and `RUSTFLAGS=-D warnings`:
 
 ```bash
+n5/tools/verify.sh
 n4/tools/verify.sh
-```
-
-N2 Python 3.10+ (numpy is needed only for the test suite):
-
-```bash
-pip install numpy
-python3 -B quick_check.py
-python3 -B test_octavo_app.py
-python3 -B test_sneak_n2.py            # about 10–13 minutes
-python3 -B independent_check/run_check.py
 ```
 
 Playground:
@@ -38,13 +29,15 @@ Playground:
 python3 -B playground/test_app.py
 ```
 
-Legacy N2 Rust 1.89 or newer ([rustup](https://rustup.rs)), from `rust/`:
+Legacy N2 (archived in `archive/n2/`; not part of the default verify). Python
+3.10+ with numpy, Rust 1.89 or newer:
 
 ```bash
-cargo test --release --workspace --all-features
-tools/run_all.sh
+bash archive/n2/run_n2_tests.sh       # Rust build + tests, run_all.sh, quick_check, 21 app checks, 565 checks
+python3 -B archive/n2/independent_check/run_check.py
 ```
 
-`sneak_n2.py` must stay at SHA-256
+`archive/n2/sneak_n2.py` must stay at SHA-256
 `19181bc1623115c075dc5dee25edec388f5413466777d47b7f19fa66d1e71eee` unless the
 change is a deliberate, documented cipher or format revision with new vectors.
+N4 outputs (`n4/vectors/`, goldens) must stay byte-identical; N5 changes go in `n5/`.

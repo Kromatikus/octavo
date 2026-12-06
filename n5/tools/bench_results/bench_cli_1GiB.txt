@@ -1,0 +1,11 @@
+bench_cli: 1024 MiB file, best of 3, threads=default, output fsynced
+N4 SN4F seal (0x1C PMAC-SIV)          598.0 MiB/s
+N5 SN5F seal (0x2E POLYVAL-SIV)       909.5 MiB/s
+N4 SN4F open                          622.7 MiB/s
+N5 SN5F open                          936.0 MiB/s
+N4 0x22 stream seal                   637.2 MiB/s
+N5 0x32 stream seal                   681.2 MiB/s
+N4 0x22 stream open                   737.5 MiB/s
+N5 0x32 stream open                   750.3 MiB/s
+N5 roundtrip ok
+done

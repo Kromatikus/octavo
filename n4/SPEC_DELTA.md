@@ -1,6 +1,6 @@
 # N3 spec delta for draft-2
 
-This file records what changed relative to `/workspace/octavo_n3_spec/N3_SPEC.md`.
+This file records what changed relative to `/workspace/octavo_n3_spec/N3_SPEC.md` (in this repo: [`spec/N4_SPEC.md`](spec/N4_SPEC.md)).
 That spec file was **not** edited. Live N2, draft-1, trail folders, freezes, and
 the repo were not edited either.
 

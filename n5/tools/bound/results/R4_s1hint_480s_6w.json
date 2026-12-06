@@ -1,0 +1,1 @@
+{"cipher": "N5", "R": 4, "key": 0, "hint_s1": true, "tie": true, "status": "FEASIBLE", "min_active": 93, "best_bound": 59.0, "bits6": 558, "S": [1, 8, 8, 8], "SM": [16, 16, 16, 16], "S2": [1, 1, 1, 1], "secs": 748.8}

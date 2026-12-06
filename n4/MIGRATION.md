@@ -1,6 +1,6 @@
 # Migrating from live N2 to N3 (`octavo_n3_004`)
 
-**In this repository:** N2 is still the default (`sneak_n2.py`, `octavo.py`, `rust/`). N3 historically lived in this tree (now [`n4/`](.)). Build the lab tool with `cd n4/rust && ~/.cargo/bin/cargo build --release --bin n3aead` (needs rustc 1.100 for the AVX-512 path; 1.85 is too old). Then:
+**In this repository (updated for N5):** N2 now lives in [`../archive/n2/`](../archive/n2/) (`sneak_n2.py`, `octavo.py`, `rust/`); when running `migrate.py`, set `OCTAVO_N2_ROOT=archive/n2` (its default still points at the repo root). N3 historically lived in this tree (now [`n4/`](.)). The lab tool name `n3aead` is deprecated but kept unchanged. Build the lab tool with `cd n4/rust && ~/.cargo/bin/cargo build --release --bin n3aead` (needs rustc 1.100 for the AVX-512 path; 1.85 is too old). Then:
 
 ```
 python3 n4/migrate.py --n2-seed N2.seed --n3-seed N3.seed --in message.n2 --out message.n3 --ad -

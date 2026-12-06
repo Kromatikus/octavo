@@ -1,0 +1,16 @@
+[package]
+name = "bench-n4-vs-n5"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Side-by-side speed of Octavo N4 and N5 on the same machine (homemade ciphers; not for real secrets)"
+
+[dependencies]
+octavo-n4 = { path = "../../../n4/rust" }
+octavo-n5 = { path = "../../rust" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

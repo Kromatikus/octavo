@@ -1,5 +1,9 @@
 # Octavo N3 design spec (written only)
 
+> **File name note (N5 cleanup, 2026-12-05):** this file was `n4/spec/N3_SPEC.md`. It is the N3
+> design note that N4 grew out of; the text below is unchanged. The living N4 spec is
+> [`../SPEC.md`](../SPEC.md).
+
 **Date:** 22 November 2026, America/New_York  
 **Status:** layer cuts, golden-ratio drop, version tags, block-function-only first draft, public-S-box drop, and 0x11B defer recorded (same day). No cipher code, no live N2 changes, no picture, no push.  
 **Folder:** `/workspace/octavo_n3_spec` (backups: `N3_SPEC.md.bak_20261122` first draft, `N3_SPEC.md.bak2_20261122` pre-tag decision). Frozen snapshots and `/workspace/sneak_n2` are untouched.

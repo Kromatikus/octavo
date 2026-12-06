@@ -1,0 +1,29 @@
+[package]
+name = "octavo-n5-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "octavo-n5: seal/open files with the experimental N5 cipher (default SN5F over 0x2E POLYVAL-SIV, or --format 0x32 streaming). Homemade; for real secrets use AES-GCM-SIV, age, or libsodium."
+default-run = "octavo-n5"
+
+[lib]
+name = "octavo_n5_file"
+path = "src/lib.rs"
+
+[[bin]]
+name = "octavo-n5"
+path = "src/bin/octavo_n5.rs"
+
+[dependencies]
+octavo-n5 = { path = "../rust" }
+clap = { version = "4.5", features = ["derive"] }
+zeroize = { version = "1.8", features = ["alloc"] }
+getrandom = "0.2"
+sha2 = "0.10"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -48,4 +48,4 @@ Why this one:
   bin/n3dudect_sbox.rs (tie_ref, tie_ref_zero, tie_ref_inv, auto_block_dec).
 - python/octavo_n4.py (independent reference), tools/gen_n4mix_vectors.py, tools/aead_ref_n4.py,
   vectors/n4mix_vectors.json, vectors/aead_n4mix_vectors.txt. All backends match the Python vectors.
-- Not updated: python/octavo_n3.py, old vector files, spec/N3_SPEC.md, n3file/CLI wording (still N3).
+- Not updated: python/octavo_n3.py, old vector files, spec/N3_SPEC.md (now spec/N4_SPEC.md), n3file/CLI wording (still N3).

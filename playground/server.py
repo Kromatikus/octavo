@@ -29,7 +29,9 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
-sys.path.insert(0, str(REPO_ROOT))
+# Legacy N2 (octavo.py, sneak_n2.py, rust/ CLI) lives in archive/n2/ since N5.
+N2_ROOT = REPO_ROOT / "archive" / "n2"
+sys.path.insert(0, str(N2_ROOT))
 
 import octavo  # noqa: E402
 import sneak_n2 as n2  # noqa: E402
@@ -37,13 +39,13 @@ import sneak_n2 as n2  # noqa: E402
 STATIC_DIR = HERE / "static"
 
 # Official build commands (from the repository root).
-OCTAVO_BUILD_CMD = "cargo build --release -p octavo-cli --manifest-path rust/Cargo.toml"
+OCTAVO_BUILD_CMD = "cargo build --release -p octavo-cli --manifest-path archive/n2/rust/Cargo.toml"
 N4_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
     "&& export RUSTFLAGS=\"-D warnings\" "
     "&& cargo build --release --manifest-path n4/cli/Cargo.toml"
 )
-OCTAVO_EXPECTED = "rust/target/release/octavo"
+OCTAVO_EXPECTED = "archive/n2/rust/target/release/octavo"
 N4_EXPECTED = "n4/cli/target/release/octavo-n4"
 
 
@@ -88,8 +90,8 @@ N4_BIN = _resolve_cli("OCTAVO_N4_BIN", N4_EXPECTED, "octavo-n4")
 REPO_ASSETS = {
     "/logo.png": REPO_ROOT / "logo.png",
     "/static/logo.png": REPO_ROOT / "logo.png",
-    "/sneak-staff-n2.png": REPO_ROOT / "sneak-staff-n2.png",
-    "/static/sneak-staff-n2.png": REPO_ROOT / "sneak-staff-n2.png",
+    "/sneak-staff-n2.png": N2_ROOT / "sneak-staff-n2.png",
+    "/static/sneak-staff-n2.png": N2_ROOT / "sneak-staff-n2.png",
 }
 
 HONEST = (
@@ -1810,7 +1812,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._json(404, {"ok": False, "error": "not found"})
         if root == "asset":
-            allowed = {(REPO_ROOT / "logo.png").resolve(), (REPO_ROOT / "sneak-staff-n2.png").resolve()}
+            allowed = {(REPO_ROOT / "logo.png").resolve(), (N2_ROOT / "sneak-staff-n2.png").resolve()}
             if resolved not in allowed:
                 return self._json(404, {"ok": False, "error": "not found"})
         else:

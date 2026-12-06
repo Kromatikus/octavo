@@ -10,7 +10,7 @@ unchanged from draft-2. See `tools/test_branch_numbers.py` and
 Lab draft of the N3 **block function** only, in `/workspace/octavo_n3_draft2`.
 Copied from draft-1, then a keyed S-box `S_mid` was added after the bow, as
 modelled in `/workspace/octavo_n3_trail2`. It follows
-`/workspace/octavo_n3_spec/N3_SPEC.md` plus `SPEC_DELTA.md` in this folder.
+`/workspace/octavo_n3_spec/N3_SPEC.md` (in this repo: [`spec/N4_SPEC.md`](spec/N4_SPEC.md)) plus `SPEC_DELTA.md` in this folder.
 The original spec file, draft-1, trail folders, and live N2 were not edited.
 It is not for real secrets. Use AES-GCM-SIV, age, or libsodium for those.
 

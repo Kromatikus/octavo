@@ -26,7 +26,10 @@ lab cipher with music theming, not as something to protect real secrets.
 ## Quick start
 
 The user-facing command is `octavo-n4`. `n3file` is a compatibility alias for
-the same binary, so older scripts keep working.
+the same binary, so older scripts keep working. **Deprecated:** the `n3file`
+alias and the lab tool name `n3aead` are kept (unchanged) for old scripts, but
+new scripts should call `octavo-n4`. The newer N5 draft lives in
+[`../n5/`](../n5/) with its own `octavo-n5` binary and no aliases.
 
 ```bash
 export PATH="/home/box/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
@@ -131,7 +134,7 @@ The public demo seed passes the weak-seed *structure* check but is public:
 | `octavo-n4 open -k KEY -o OUT [IN]` | Decrypt and verify. Auto-detects SN4F or 0x22. Refuses N3-era files. |
 | `octavo-n4 policy` | Print the weak-seed policy. |
 | `octavo-n4 music --blob FILE [--wav X] [--midi X] [--sid X]` | Display-only song from a sealed blob. |
-| `n3file …` | The same binary, under the old name. |
+| `n3file …` | The same binary, under the old name. Deprecated; use `octavo-n4`. |
 
 ## Python reference
 
@@ -159,7 +162,7 @@ python3 python/test_octavo_n4.py
 | [docs/history/](docs/history/) | Older lab reports (not the living spec) |
 
 Historical design notes (`N4_MIX.md`, `N4_SBOX.md`, `SPEC_DELTA.md`,
-`spec/N3_SPEC.md`, `DESIGN_NOTES.md`) record how N4 grew out of N3. If they
+[`spec/N4_SPEC.md`](spec/N4_SPEC.md) (the N3 design spec, renamed from `N3_SPEC.md` in the N5 cleanup), `DESIGN_NOTES.md`) record how N4 grew out of N3. If they
 disagree with `SPEC.md`, the spec wins.
 
 ## What is here

@@ -17,3 +17,6 @@ target/
 logs/
 first-use-warning-shown
 .octavo/
+
+# N5 bench build output
+target-bench/

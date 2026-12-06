@@ -2,7 +2,7 @@
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
-The default `octavo-n4` path (`n3file` is a compatibility alias) is SN4F, a chunked, online (STREAM-style) file format for N4
+The default `octavo-n4` path (`n3file` is a deprecated compatibility alias) is SN4F, a chunked, online (STREAM-style) file format for N4
 (constant-time S-box + tie Cauchy mix). The cipher on that path is the N4 0x1C AEAD (PMAC-SIV over
 the 1024-bit N4 block cipher), used **unchanged** as a primitive. The 0x1C single-blob format and
 its vectors are untouched. N3-era "SN3F/" files are refused with a clear error; they are not opened.

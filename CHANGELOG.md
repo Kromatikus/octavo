@@ -1,7 +1,34 @@
 # Changelog
 
 Facts below are taken from the existing repository docs. This is not a complete
-list of every historical revision; those remain in [README.md](README.md).
+list of every historical revision; the N2 history remains in
+[archive/n2/README.md](archive/n2/README.md).
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
+## Unreleased — n5-trim (N5 draft, local branch)
+
+- **New: N5** in [`n5/`](n5/). A trimmed N4: same 16 rounds, 1024-bit block and
+  linear layers (chord, shell bridges, triplets, folded cross, tie), but plain
+  fixed SM4 S-boxes instead of keyed affine wraps, **no bow** (it earned no credit
+  in the bound and was not itself bounded), and a key schedule that draws only a
+  round key and bridge tags per round plus whitening. Block domain `SN5C/` +
+  `0x25`.
+- One SIV mode, **0x2E POLYVAL-SIV**, plus streaming **0x32**; PMAC-SIV is dropped.
+  File container `SN5F/` v1 over 0x2E. New CLI binary `octavo-n5` (no aliases, no
+  `music`); it refuses N4 and N3 files with a clear "use octavo-n4" error.
+- New Python reference, KATs (6 block, 6 0x2E, 6 0x32), roundtrip/attack/CLI tests,
+  `n5/tools/verify.sh`, the CP-SAT bound rerun (`n5/tools/bound/`) and an N4-vs-N5
+  bench (`n5/tools/bench_n4_vs_n5/`). See [n5/README.md](n5/README.md).
+- **N4 unchanged**: no N4 code, vectors or formats changed; outputs are byte-identical.
+  Docs only: `n4/spec/N3_SPEC.md` renamed to `n4/spec/N4_SPEC.md` (links fixed), and
+  the `n3file` / `n3aead` aliases are marked deprecated (still shipped).
+- **Legacy N2 moved to [`archive/n2/`](archive/n2/)** with `git mv` (`sneak_n2.py`,
+  `octavo.py`, the `rust/` CLI and its tests, score, analysis, and the N2-era root
+  docs). N2 is no longer part of the default verification; run
+  `archive/n2/run_n2_tests.sh` (565 checks still pass). The playground now loads N2
+  from `archive/n2/`. New short root `README.md`, `SPEC.md`, `SECURITY.md` and
+  `ATTACKS.md` index the versions.
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
@@ -14,7 +41,7 @@ list of every historical revision; those remain in [README.md](README.md).
   bow, non-trail attacks, linear by duality, no outside review), a
   bias-versus-correlation note for the S-box LAT, and N2-era labels on older
   trail-search figures in `README.md`, `LINER_NOTES.md`, `SPEC.md` and
-  `n4/spec/N3_SPEC.md`.
+  `n4/spec/N3_SPEC.md` (now [`n4/spec/N4_SPEC.md`](n4/spec/N4_SPEC.md)).
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 

@@ -13,7 +13,7 @@ the document is complete enough to reimplement, not that the cipher is
 secure. See [SECURITY.md](SECURITY.md) and [ATTACKS.md](ATTACKS.md).
 
 If an older note (`N4_MIX.md`, `N4_SBOX.md`, `SPEC_DELTA.md`,
-`spec/N3_SPEC.md`, `DESIGN_NOTES.md`) disagrees with this file, this file
+[`spec/N4_SPEC.md`](spec/N4_SPEC.md) (formerly `spec/N3_SPEC.md`), `DESIGN_NOTES.md`) disagrees with this file, this file
 wins. Historical KDF *labels* that still contain the letters `SN3` are
 intentional and must not be “fixed.”
 

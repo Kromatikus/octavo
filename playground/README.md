@@ -21,7 +21,7 @@ export RUSTFLAGS="-D warnings"
 cargo build --release --manifest-path n4/cli/Cargo.toml
 # Binary: n4/cli/target/release/octavo-n4
 
-# Optional: N4 lab n3aead (legacy binary name), used only to recheck 0x1C vectors on each Rust backend.
+# Optional: N4 lab n3aead (legacy, deprecated binary name; kept unchanged), used only to recheck 0x1C vectors on each Rust backend.
 cargo build --release --features lab --bin n3aead --manifest-path n4/rust/Cargo.toml
 
 # Optional: helper for the published 0x22 KATs (lab seeds are too structured for the CLI policy).
@@ -29,10 +29,10 @@ cargo build --release --manifest-path playground/n4_pvseg_kat/Cargo.toml
 
 # Legacy N2 CLI
 unset RUSTFLAGS
-cargo build --release -p octavo-cli --manifest-path rust/Cargo.toml
+cargo build --release -p octavo-cli --manifest-path archive/n2/rust/Cargo.toml
 ```
 
-The playground looks for `n4/cli/target/release/octavo-n4` and `rust/target/release/octavo`, then for `octavo-n4` / `octavo` on `PATH`. You can override those with `OCTAVO_N4_BIN` and `OCTAVO_BIN`. The server still starts if a CLI is missing; `/api/info` and the endpoints that need it will say exactly which `cargo build --release` command to run.
+The playground looks for `n4/cli/target/release/octavo-n4` and `archive/n2/rust/target/release/octavo`, then for `octavo-n4` / `octavo` on `PATH`. You can override those with `OCTAVO_N4_BIN` and `OCTAVO_BIN`. The server still starts if a CLI is missing; `/api/info` and the endpoints that need it will say exactly which `cargo build --release` command to run.
 
 N4 sealing uses the official `octavo-n4` CLI: default SN4F (chunked 0x1C), or `format=0x22` for the streaming POLYVAL-SIV-SEG2 blob. A display-only earworm is available via `octavo-n4 music` on a sealed N4 blob.
 
@@ -45,7 +45,7 @@ python3 playground/server.py          # http://127.0.0.1:8780/
 python3 -B playground/test_app.py     # automated checks (N4, N2, and vetted)
 ```
 
-The Python cipher (`sneak_n2.py`, `octavo.py`) and the published vectors in `score/`, `independent_check/`, and `n4/vectors/` (N4 KATs) are used from this repository. The page also serves the existing `logo.png` and `sneak-staff-n2.png` (not redrawn).
+The legacy N2 Python cipher (`archive/n2/sneak_n2.py`, `archive/n2/octavo.py`) and the published vectors in `archive/n2/score/`, `archive/n2/independent_check/`, and `n4/vectors/` (N4 KATs) are used from this repository. The page also serves the existing `logo.png` and `archive/n2/sneak-staff-n2.png` (not redrawn). The playground covers N2 and N4; N5 is CLI-only for now (`n5/cli`).
 
 Vetted mode uses the real Python `cryptography` AES-GCM-SIV library when it is installed. `age` is not faked if it is missing.
 
