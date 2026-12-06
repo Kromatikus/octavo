@@ -54,7 +54,7 @@ def block_vectors() -> None:
     pt = det("block-pt-2", 128)
     ct = n5.encrypt_block(seed2, nonce2, pt)
     vecs.append({"name": "key2", "seed": seed2.hex(), "nonce": nonce2.hex(), "pt": pt.hex(), "ct": ct.hex()})
-    data = {"draft": "n5-trim", "prefix": "SN5C/", "format_byte": 0x25, "vectors": vecs}
+    data = {"prefix": "SN5C/", "format_byte": 0x25, "vectors": vecs}
     (VEC / "n5_block_vectors.json").write_text(json.dumps(data, indent=1) + "\n")
 
 

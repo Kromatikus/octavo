@@ -11,7 +11,7 @@ use std::io::{self, BufReader, BufWriter, IsTerminal, Read, Seek, SeekFrom, Writ
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const BANNER: &str = "WARNING: Octavo (N5 draft) is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.";
+const BANNER: &str = "WARNING: Octavo N5 is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.";
 const IO_BUF: usize = 1 << 20;
 /// V4: file-output BufWriter capacity. Records (tag + 64 KiB chunk) are larger, so they go
 /// straight to the file (one copy); small writes still coalesce.
