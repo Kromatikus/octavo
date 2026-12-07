@@ -755,12 +755,6 @@ impl Cipher {
         g
     }
 
-    /// Lab hook (dudect): the constant-time reference tie on one block.
-    #[cfg(feature = "lab")]
-    pub fn lab_tie_ref(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
-        self.tie(g, inverse, true)
-    }
-
     #[cfg(test)]
     pub(crate) fn tie_for_test(&self, g: &mut [u8; BLOCK_LEN], inverse: bool) {
         self.tie(g, inverse, true)

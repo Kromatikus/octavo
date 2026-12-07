@@ -159,6 +159,11 @@ fn main() {
         mib / dt
     );
     println!(
+        "n5speed uses_gfni={} (default backend {})",
+        c.uses_gfni(),
+        c.backend().name()
+    );
+    println!(
         "n5speed keys={n_keys} msgs={n_msg} checked={checked} mismatches={mismatches}"
     );
     if mismatches != 0 {

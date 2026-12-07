@@ -33,7 +33,6 @@ use crate::aead::{ct_eq, AeadError, AEAD_NONCE_LEN, MAX_MSG_LEN, TAG_LEN};
 use crate::aead_pv::{wipe, AeadPv};
 use crate::{SEED_LEN, SPONGE_PREFIX};
 use sha2::{Digest, Sha256};
-use std::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(test)]
@@ -75,18 +74,6 @@ mod worker_panic_hook {
 
 #[cfg(test)]
 pub use worker_panic_hook::with_next_worker_panic;
-
-/// Lab timings for one open (nanoseconds). Zero when unused.
-#[derive(Clone, Debug, Default)]
-pub struct OpenPhases {
-    pub parse_ns: u64,
-    pub final_tag_ns: u64,
-    pub alloc_ns: u64,
-    pub decrypt_ns: u64,
-    pub copy_ns: u64,
-    pub wipe_ns: u64,
-    pub total_ns: u64,
-}
 
 pub const PVS_FORMAT: u8 = 0x32;
 /// Allowed segment sizes, indexed by the header size code.
@@ -308,7 +295,7 @@ pub struct AeadPvSeg {
 /// output vector; the stream path uses a zeroizing scratch.
 trait OpenDst {
     fn region(&mut self, n: usize) -> &mut [u8];
-    fn commit(&mut self, n: usize, phases: Option<&mut OpenPhases>);
+    fn commit(&mut self, n: usize);
     fn abort(&mut self);
 }
 
@@ -322,7 +309,7 @@ impl OpenDst for VecDst<'_> {
         self.pos += n;
         &mut self.v[p..p + n]
     }
-    fn commit(&mut self, _n: usize, _phases: Option<&mut OpenPhases>) {}
+    fn commit(&mut self, _n: usize) {}
     fn abort(&mut self) {
         self.v.zeroize();
     }
@@ -336,19 +323,11 @@ impl OpenDst for StreamDst<'_> {
     fn region(&mut self, n: usize) -> &mut [u8] {
         &mut self.scratch[..n]
     }
-    fn commit(&mut self, n: usize, mut phases: Option<&mut OpenPhases>) {
+    fn commit(&mut self, n: usize) {
         if n > 0 {
-            let t = Instant::now();
             (self.sink)(&self.scratch[..n]);
-            if let Some(ph) = phases.as_deref_mut() {
-                ph.copy_ns += t.elapsed().as_nanos() as u64;
-            }
         }
-        let t = Instant::now();
         self.scratch[..n].zeroize();
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.wipe_ns += t.elapsed().as_nanos() as u64;
-        }
     }
     fn abort(&mut self) {
         self.scratch.zeroize();
@@ -472,14 +451,9 @@ impl AeadPvSeg {
         &self,
         ad: &[u8],
         p: &Parsed<'_>,
-        mut phases: Option<&mut OpenPhases>,
     ) -> Result<[u8; 32], AeadError> {
         let adh = ad_digest(ad);
-        let t_fin = Instant::now();
         let fin = self.final_tag(&p.hdr, &adh, p.seg, p.nseg, p.msg_len, p.body);
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.final_tag_ns += t_fin.elapsed().as_nanos() as u64;
-        }
         if !ct_eq(&fin, &p.trailer) {
             return Err(AeadError::AuthFailed);
         }
@@ -493,7 +467,6 @@ impl AeadPvSeg {
         p: &Parsed<'_>,
         threads: usize,
         dst: &mut dyn OpenDst,
-        mut phases: Option<&mut OpenPhases>,
     ) -> Result<(), AeadError> {
         let t = threads.clamp(1, MAX_THREADS);
         let per_batch = BATCH_SEGS_PER_THREAD * t;
@@ -512,7 +485,6 @@ impl AeadPvSeg {
                 jobs.push(Job { idx: i, last: i + 1 == p.nseg, blk: &p.body[i * stride..i * stride + TAG_LEN + l], pt });
             }
             let workers = t.min(jobs.len());
-            let t_dec = Instant::now();
             let status = if workers <= 1 {
                 if jobs.iter_mut().fold(true, |a, j| a & self.verify_job(&p.hdr, adh, j)) {
                     BatchStatus::Ok
@@ -551,11 +523,8 @@ impl AeadPvSeg {
                 status
             };
             drop(jobs);
-            if let Some(ph) = phases.as_deref_mut() {
-                ph.decrypt_ns += t_dec.elapsed().as_nanos() as u64;
-            }
             match status {
-                BatchStatus::Ok => dst.commit(bytes, phases.as_deref_mut()),
+                BatchStatus::Ok => dst.commit(bytes),
                 BatchStatus::AuthFailed => {
                     dst.abort();
                     return Err(AeadError::AuthFailed);
@@ -579,41 +548,14 @@ impl AeadPvSeg {
     /// Intermediate plaintext lives in zeroizing buffers, so a failure (or a panic) wipes it. A panic
     /// in a worker thread is [`AeadError::Internal`].
     pub fn open(&self, ad: &[u8], blob: &[u8], threads: usize) -> Result<Vec<u8>, AeadError> {
-        self.open_inner(ad, blob, threads, None)
-    }
-
-    /// Like [`Self::open`], also filling lab phase timings.
-    pub fn open_timed(&self, ad: &[u8], blob: &[u8], threads: usize) -> Result<(Vec<u8>, OpenPhases), AeadError> {
-        let mut ph = OpenPhases::default();
-        let t0 = Instant::now();
-        let out = self.open_inner(ad, blob, threads, Some(&mut ph))?;
-        ph.total_ns = t0.elapsed().as_nanos() as u64;
-        Ok((out, ph))
-    }
-
-    fn open_inner(
-        &self,
-        ad: &[u8],
-        blob: &[u8],
-        threads: usize,
-        mut phases: Option<&mut OpenPhases>,
-    ) -> Result<Vec<u8>, AeadError> {
-        let t_parse = Instant::now();
         let p = parse(blob)?;
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.parse_ns += t_parse.elapsed().as_nanos() as u64;
-        }
         // msg_len is only trusted after the final tag passes; allocate nothing until then.
-        let adh = self.check_final_tag(ad, &p, phases.as_deref_mut())?;
+        let adh = self.check_final_tag(ad, &p)?;
         // zeroed, lazily committed by the OS; size is bounded by the (now authenticated) length.
         // decrypt writes in place; on success the Vec is moved out so it is not wiped.
-        let t_alloc = Instant::now();
         let mut out: Zeroizing<Vec<u8>> = Zeroizing::new(vec![0u8; p.msg_len]);
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.alloc_ns += t_alloc.elapsed().as_nanos() as u64;
-        }
         let mut dst = VecDst { v: &mut out[..], pos: 0 };
-        self.open_core(&adh, &p, threads, &mut dst, phases)?;
+        self.open_core(&adh, &p, threads, &mut dst)?;
         Ok(std::mem::take(&mut *out))
     }
 
@@ -645,27 +587,11 @@ impl AeadPvSeg {
         threads: usize,
         sink: &mut dyn FnMut(Provisional<'_>),
     ) -> Result<Committed, AeadError> {
-        self.open_stream_inner(ad, blob, threads, sink, None)
-    }
-
-    fn open_stream_inner(
-        &self,
-        ad: &[u8],
-        blob: &[u8],
-        threads: usize,
-        sink: &mut dyn FnMut(Provisional<'_>),
-        mut phases: Option<&mut OpenPhases>,
-    ) -> Result<Committed, AeadError> {
-        let t_parse = Instant::now();
         let p = parse(blob)?;
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.parse_ns += t_parse.elapsed().as_nanos() as u64;
-        }
-        let adh = self.check_final_tag(ad, &p, phases.as_deref_mut())?;
+        let adh = self.check_final_tag(ad, &p)?;
         let cap = (BATCH_SEGS_PER_THREAD * threads.clamp(1, MAX_THREADS))
             .saturating_mul(p.seg)
             .min(p.msg_len);
-        let t_alloc = Instant::now();
         let mut len = 0usize;
         let mut dst = StreamDst {
             scratch: Zeroizing::new(vec![0u8; cap]),
@@ -674,26 +600,8 @@ impl AeadPvSeg {
                 sink(Provisional { bytes: c });
             },
         };
-        if let Some(ph) = phases.as_deref_mut() {
-            ph.alloc_ns += t_alloc.elapsed().as_nanos() as u64;
-        }
-        self.open_core(&adh, &p, threads, &mut dst, phases)?;
+        self.open_core(&adh, &p, threads, &mut dst)?;
         Ok(Committed::new(len))
-    }
-
-    /// Like [`Self::open_stream_provisional`], also filling lab phase timings.
-    pub fn open_stream_timed(
-        &self,
-        ad: &[u8],
-        blob: &[u8],
-        threads: usize,
-        sink: &mut dyn FnMut(Provisional<'_>),
-    ) -> Result<(Committed, OpenPhases), AeadError> {
-        let mut ph = OpenPhases::default();
-        let t0 = Instant::now();
-        let c = self.open_stream_inner(ad, blob, threads, sink, Some(&mut ph))?;
-        ph.total_ns = t0.elapsed().as_nanos() as u64;
-        Ok((c, ph))
     }
 }
 

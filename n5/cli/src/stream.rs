@@ -81,27 +81,6 @@ pub fn seal_stream<R: Read, W: Write + ?Sized>(
     })
 }
 
-/// Open a complete 0x32 blob already in memory. Returns plaintext only if the
-/// final tag and every segment verify. This in-memory helper still uses the
-/// crate's 1 GiB cap; octavo-n5 itself uses [`open_seek`].
-pub fn open_blob(
-    seed: &[u8; SEED_LEN],
-    ad: &[u8],
-    blob: &[u8],
-    threads: usize,
-) -> Result<Vec<u8>, FileError> {
-    if is_older_prefix(blob) {
-        return Err(older_era_error(blob));
-    }
-    if blob.len() >= 6 && (&blob[..5] != SPONGE_PREFIX || blob[5] != PVS_FORMAT) {
-        return Err(FileError::Format(
-            "not an N5 0x32 (SN5C/ + 0x32) blob".into(),
-        ));
-    }
-    let aead = AeadPvSeg::new(seed);
-    aead.open(ad, blob, threads).map_err(map_err)
-}
-
 /// Open a seekable 0x32 blob with bounded memory. The reader must be positioned
 /// at the start of the blob. Final tag is verified before any decrypt; plaintext
 /// may be written to `w` in batches after that, so on `Err` the caller must

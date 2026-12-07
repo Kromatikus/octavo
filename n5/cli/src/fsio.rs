@@ -128,9 +128,6 @@ impl Drop for TempOut {
 pub fn ident(p: &Path) -> Option<(u64, u64)> {
     std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
-pub fn ident_file(f: &File) -> Option<(u64, u64)> {
-    f.metadata().ok().map(|m| (m.dev(), m.ino()))
-}
 
 /// Open a key file safely: no symlink, regular file, at most 16384 bytes. Returns (bytes, warnings).
 pub fn read_key_file(p: &Path) -> io::Result<(zeroize::Zeroizing<Vec<u8>>, Vec<String>)> {

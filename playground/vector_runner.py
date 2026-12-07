@@ -30,7 +30,6 @@ N4_LAB_BUILD_CMD = (
     "&& export RUSTFLAGS=\"-D warnings\" "
     "&& cargo build --release --features lab --bin n3aead --manifest-path n4/rust/Cargo.toml"
 )
-N4_CLI_EXPECTED = "n4/cli/target/release/octavo-n4"
 N4_PVSEG_KAT = "playground/n4_pvseg_kat/target/release/n4-pvseg-kat"
 N4_PVSEG_BUILD_CMD = (
     "export PATH=\"$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH\" "
@@ -187,18 +186,6 @@ def _parse_aead_fix2(path: Path) -> list[tuple[str, bytes, bytes, bytes, bytes, 
         seed, nonce, ad, msg, blob = parts
         rows.append((f"aead-fix2-{len(rows)+1}", _hex_dash(seed), _hex_dash(nonce), _hex_dash(ad), _hex_dash(msg), _hex_dash(blob)))
     return rows
-
-
-def _resolve_n4_cli() -> Optional[Path]:
-    raw = os.environ.get("OCTAVO_N4_BIN")
-    if raw:
-        p = Path(raw).expanduser()
-        return p if p.is_file() and os.access(p, os.X_OK) else None
-    p = REPO_ROOT / N4_CLI_EXPECTED
-    if p.is_file() and os.access(p, os.X_OK):
-        return p
-    found = __import__("shutil").which("octavo-n4")
-    return Path(found) if found else None
 
 
 def _resolve_n4_lab_n3aead() -> Optional[Path]:
