@@ -270,6 +270,14 @@ impl Field {
         f
     }
 
+    /// The one shared `Field` for this process. It holds only fixed public
+    /// tables (multiply table, inverses, Cauchy matrices), never key material,
+    /// so every `Cipher` borrows it instead of rebuilding identical tables.
+    fn global() -> &'static Field {
+        static FIELD: std::sync::OnceLock<Field> = std::sync::OnceLock::new();
+        FIELD.get_or_init(Field::new)
+    }
+
     #[inline]
     fn m(&self, a: u8, b: u8) -> u8 {
         self.mul[a as usize][b as usize]
@@ -494,7 +502,8 @@ struct Round {
 }
 
 pub struct Cipher {
-    field: Field,
+    /// Shared public tables (see `Field::global`); holds no secrets.
+    field: &'static Field,
     rounds: Vec<Round>,
     white: [u8; BLOCK_LEN],
     #[cfg(target_arch = "x86_64")]
@@ -538,7 +547,7 @@ impl Cipher {
         if !backend.supported() {
             return Err(format!("backend {} not supported on this CPU", backend.name()));
         }
-        let field = Field::new();
+        let field = Field::global();
         let mut sp = Sponge::new(b'K', seed, nonce);
         let mut rounds = Vec::with_capacity(NR);
         // N5: the S-boxes are the public, fixed SM4 box (identity affine wraps),
