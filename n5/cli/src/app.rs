@@ -5,7 +5,7 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use octavo_n5::aead::{default_threads, Aead};
 use crate::format::{self, FileError, PrefixReader, FILE_NONCE_LEN};
-use crate::{fsio, policy, stream, HONEST};
+use crate::{earworm, fsio, policy, sid, stream, HONEST};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -65,6 +65,33 @@ enum Cmd {
     /// Decrypt and verify. Auto-detects SN5F v1 or an N5 0x32 blob. The output file appears only if EVERY chunk (and, for 0x32, the final tag and every segment) verify. N4 (SN4F/, SN4C/) and N3 (SN3F/, SN3C/) files are refused.
     #[command(before_help = BANNER, after_help = HONEST)]
     Open(OpenArgs),
+    /// Play the "key earworm": a short tune derived one-way from the key, to check a key by ear. Prints the 16 notes; can also write WAV, MIDI, C64 .sid and a rendered SID WAV. The tune is not the key and cannot give it back.
+    #[command(before_help = BANNER, after_help = HONEST)]
+    Hear {
+        #[arg(short, long)]
+        key: PathBuf,
+        /// Also write the tune as a WAV file (mode 0600; refuses to overwrite without --force).
+        #[arg(long)]
+        wav: Option<PathBuf>,
+        /// Also write the tune as a standard MIDI file (format 0, one track; mode 0600; refuses to
+        /// overwrite without --force).
+        #[arg(long)]
+        midi: Option<PathBuf>,
+        /// General MIDI program (instrument) for --midi, 0..=127. Default 0 = Acoustic Grand Piano.
+        #[arg(long, default_value_t = earworm::DEFAULT_PROGRAM, value_parser = clap::value_parser!(u8).range(0..=127))]
+        program: u8,
+        /// Also write the tune as a Commodore 64 PSID v2 .sid file (own 6502 player; 3 voices: melody,
+        /// bass, arpeggio; PAL; loops). Mode 0600; refuses to overwrite without --force.
+        #[arg(long)]
+        sid: Option<PathBuf>,
+        /// Also write that SID tune rendered to a WAV (44.1 kHz) by the built-in 6502 + SID-style synth.
+        /// Mode 0600; refuses to overwrite without --force.
+        #[arg(long)]
+        sid_wav: Option<PathBuf>,
+        /// Replace existing --wav / --midi / --sid / --sid-wav files (atomically).
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Print the weak-seed policy.
     #[command(before_help = BANNER, after_help = HONEST)]
     Policy,
@@ -528,6 +555,43 @@ pub fn cli_main() -> ExitCode {
         },
         Cmd::Seal(a) => run_seal(a),
         Cmd::Open(a) => run_open(a),
+        Cmd::Hear { key, wav, midi, program, sid: sid_out, sid_wav, force } => {
+            let seed = match load_key(&key) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+            let t = earworm::tune(&seed);
+            drop(seed); // the key is wiped (Zeroizing) as soon as the tune is derived
+            println!("{}", earworm::notes_text(&t));
+            // private (0600) temp file next to the target, published only when complete; an existing
+            // file is never clobbered unless --force (then replaced atomically)
+            let write_out = |p: &Path, data: &[u8]| -> io::Result<()> {
+                if !force && std::fs::symlink_metadata(p).is_ok() {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "file exists (use --force to replace it)"));
+                }
+                let mut t = fsio::TempOut::for_dst(p)?;
+                t.file.write_all(data)?;
+                t.publish(p, force)
+            };
+            let sid_wav_data = match sid_wav.as_ref().map(|_| sid::sid_wav(&t)).transpose() {
+                Ok(d) => d,
+                Err(e) => return fail(format!("SID render failed: {e}")),
+            };
+            for (p, data) in [
+                (wav.as_ref(), wav.as_ref().map(|_| earworm::wav(&t))),
+                (midi.as_ref(), midi.as_ref().map(|_| earworm::midi(&t, program))),
+                (sid_out.as_ref(), sid_out.as_ref().map(|_| sid::psid(&t))),
+                (sid_wav.as_ref(), sid_wav_data),
+            ] {
+                if let (Some(p), Some(data)) = (p, data) {
+                    if let Err(e) = write_out(p, &data) {
+                        return fail(format!("cannot write {}: {e}", p.display()));
+                    }
+                    emit(format!("wrote {}", p.display()));
+                }
+            }
+            ExitCode::SUCCESS
+        }
         Cmd::Policy => {
             print!("{}", policy::POLICY_TEXT);
             ExitCode::SUCCESS

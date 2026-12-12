@@ -23,7 +23,7 @@ N5 data (different prefixes and labels everywhere).
 | One-shot AEAD | 0x1C PMAC-SIV (default) and 0x1E POLYVAL-SIV | **0x2E POLYVAL-SIV only** |
 | Streaming AEAD | 0x22 (segmented POLYVAL-SIV) | 0x32 (same shape, N5 labels) |
 | File container | SN4F v1 over 0x1C | SN5F v1 over 0x2E |
-| CLI | `octavo-n4` (+ deprecated `n3file` alias), `music` | `octavo-n5` only, no `music` |
+| CLI | `octavo-n4` (+ deprecated `n3file` alias), `music` | `octavo-n5` only (adds `hear`, the N2 key earworm; no N4-style `music` for sealed blobs) |
 
 ### Why the bow was removed
 

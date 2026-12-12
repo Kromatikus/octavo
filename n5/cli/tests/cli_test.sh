@@ -1,6 +1,6 @@
 #!/bin/bash
 # CLI checks for octavo-n5: keys, roundtrips (SN5F and 0x32), -j identity, N4/N3 refusal,
-# and "no output file on any reject".
+# the `hear` key earworm, and "no output file on any reject".
 # Usage: cli_test.sh /abs/path/to/octavo-n5 /abs/path/to/demo-seed.txt
 set -euo pipefail
 B="$1"; DEMO="$2"
@@ -113,7 +113,26 @@ for m in SN4F/ SN4C/ SN3F/; do
   grep -q "cannot open it" "$T/err.txt" && ok || bad "$m refusal message"
 done
 grep -q "octavo-n4" <("$B" open -k "$T/k1" -o "$T/o2/out2" "$T/old.bin" 2>&1; python3 -c "import sys;open(sys.argv[1],'wb').write(b'SN4F/'+bytes(90))" "$T/old4.bin"; "$B" open -k "$T/k1" -o "$T/o2/out3" "$T/old4.bin" 2>&1) && ok || bad "N4 refusal names octavo-n4"
-expect 2 "$B" music --blob "$T/st.bin"                  # no music tool in N5
+# hear: the key earworm (notes on stdout; optional WAV/MIDI/SID/SID-WAV, 0600, no clobber without -f)
+mkdir -p "$T/h"
+expect 0 "$B" hear -k "$T/k1" --wav "$T/h/e.wav" --midi "$T/h/e.mid" --sid "$T/h/e.sid" --sid-wav "$T/h/s.wav"
+[ "$(wc -w < "$T/out.txt")" = 16 ] && ok || bad "hear prints 16 notes"
+for f in e.wav e.mid e.sid s.wav; do
+  [ -s "$T/h/$f" ] && ok || bad "hear wrote $f"
+  [ "$(stat -c %a "$T/h/$f")" = 600 ] && ok || bad "hear $f mode"
+done
+[ "$(head -c 4 "$T/h/e.wav")" = RIFF ] && [ "$(head -c 4 "$T/h/e.mid")" = MThd ] && [ "$(head -c 4 "$T/h/e.sid")" = PSID ] && ok || bad "hear file magics"
+grep -qi "$(tr -d '\n' < "$T/k1")" "$T/out.txt" "$T/err.txt" && bad "hear printed the key" || ok
+cp "$T/out.txt" "$T/h/notes1.txt"
+expect 1 "$B" hear -k "$T/k1" --wav "$T/h/e.wav"                      # refuses to overwrite
+expect 0 "$B" hear -k "$T/k1" --wav "$T/h/e.wav" --force
+cmp -s "$T/out.txt" "$T/h/notes1.txt" && ok || bad "hear is deterministic per key"
+expect 0 "$B" hear -k "$T/k2"
+cmp -s "$T/out.txt" "$T/h/notes1.txt" && bad "different keys, same tune" || ok
+expect 1 "$B" hear -k "$T/weak" --wav "$T/h/w.wav"                    # weak seed refused
+[ ! -e "$T/h/w.wav" ] && ok || bad "hear wrote a file for a weak seed"
+expect 2 "$B" hear -k "$T/k1" --midi "$T/h/p.mid" --program 128       # --program is 0..=127
+expect 2 "$B" music --blob "$T/st.bin"                  # no `music` subcommand in N5 (the tune tool is `hear`)
 # keys never printed anywhere
 K1=$(tr -d '\n' < "$T/k1")
 for f in "$T"/out.txt "$T"/err.txt "$T"/s.err; do grep -qi "$K1" "$f" && bad "key printed in $f" || ok; done

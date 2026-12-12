@@ -44,6 +44,9 @@ $BIN open -k my.key --ad "label" -o file.bin file.sn5f
 
 # Streaming 0x32 (no 1 GiB cap; segment = --chunk-size of 32/64/128/256 KiB)
 $BIN seal -k my.key --format 0x32 --ad "label" -o file.sn5s file.bin
+
+# Key earworm: prints 16 notes derived one-way from the key (not the key); optional files
+$BIN hear -k my.key --wav e.wav --midi e.mid --sid e.sid --sid-wav e_sid.wav
 ```
 
 Exit codes: 0 ok; 1 rejected or failed; 2 usage error. `open` publishes the

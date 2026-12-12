@@ -88,6 +88,7 @@ step "12. CLI smoke (help)"
 "$BIN/octavo-n5" --help > "$LOG/help_octavo_n5.txt" 2>&1
 grep -q 'keygen' "$LOG/help_octavo_n5.txt"
 grep -q 'homemade' "$LOG/help_octavo_n5.txt"
+grep -qE '^ +hear ' "$LOG/help_octavo_n5.txt"
 if grep -qE '^ +music ' "$LOG/help_octavo_n5.txt"; then echo "music subcommand present"; exit 1; fi
 
 step "13. SUMMARY"

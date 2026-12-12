@@ -4,9 +4,11 @@
 //!
 //! **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+pub mod earworm;
 pub mod format;
 pub mod fsio;
 pub mod policy;
+pub mod sid;
 pub mod stream;
 
 use std::path::Path;

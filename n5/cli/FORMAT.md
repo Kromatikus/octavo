@@ -11,7 +11,7 @@ AEAD (0x2E instead of N4's PMAC-SIV 0x1C) differ.
 `octavo-n5 seal --format 0x32` writes a raw N5 0x32 (POLYVAL-SIV-STREAM) blob instead of an SN5F file.
 `octavo-n5 open` auto-detects SN5F v1 or an `SN5C/` / 0x32 blob. N4 (`SN4F/`, `SN4C/`) and N3
 (`SN3F/`, `SN3C/`) files are refused with a clear format error (not an authentication failure);
-open N4 files with `octavo-n4`. N5 has no `music` subcommand; use `octavo-n4 music` for that.
+open N4 files with `octavo-n4`. `octavo-n5 hear` (the key earworm: a tune derived one-way from the key, optionally written as WAV, MIDI, C64 `.sid` and a rendered SID WAV) does not touch any file format; N5 has no N4-style `music` subcommand for sealed blobs, use `octavo-n4 music` for that.
 
 ## Layout
 

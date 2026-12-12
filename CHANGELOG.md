@@ -8,6 +8,15 @@ list of every historical revision; the N2 history remains in
 
 ## Unreleased — N5 becomes the lead version
 
+- **`octavo-n5 hear` (key earworm) ported from N2** into `n5/cli/` (`src/earworm.rs`,
+  `src/sid.rs`, the `hear` subcommand; no new dependencies, `n5/rust/`, `n4/`, vectors and
+  the Python reference untouched). Same options as N2 (`--wav`, `--midi`, `--program`, `--sid`,
+  `--sid-wav`, `--force`). The tune is SHA-256(`"Octavo N5 earworm v1"` ‖ seed), so a key sounds
+  different in N5 than in N2 (which hashed `key_sig(seed)` under `"Octavo earworm v1"`); PSID
+  title `Octavo N5 key earworm`, author `octavo-n5 hear --sid`. The tune is not the key. The
+  optional sidplayfp cross-check test was not ported (it needs N2's Python helper). New tests:
+  10 CLI cargo tests (30 total) and 20 `cli_test.sh` checks (130 total).
+
 - **N5 is now the lead version on `main`.** `README.md`, `SPEC.md`, `SECURITY.md`,
   `CONTRIBUTING.md` and the N5 docs say so. N4 is kept alongside it, frozen and
   still supported through `octavo-n4`; N2 stays archived in `archive/n2/`.
