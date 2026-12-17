@@ -19,7 +19,7 @@ pub const SEED_MAX_MONOTONE_RUN: usize = 15;
 pub const DEMO_SEED_SHA256: &str = "8d1f7c16876c149c2d445c2817a230ffaaec9d8a2fc9769e2f3aae155e3b8e24";
 
 /// SHA-256 of 128-byte public constants (pi, e, sqrt2, sqrt3, sqrt5, golden ratio, ln2, SHA-256 K
-/// halves, SHA-512 K[0:16], SHA-512 H x2, SHA-256 H x4, SM4 and AES S-box halves), copied from
+/// halves, SHA-512 K\[0:16\], SHA-512 H x2, SHA-256 H x4, SM4 and AES S-box halves), copied from
 /// sneak_n2.py `KNOWN_CONSTANT_SEEDS_SHA256`.
 pub const KNOWN_CONSTANT_SEEDS_SHA256: [&str; 16] = [
     "03c50285b60e6a6dbadb58aaf888d50c1600651f7d1efbc85babf115955a9d82",

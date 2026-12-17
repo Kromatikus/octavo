@@ -6,6 +6,33 @@ list of every historical revision; the N2 history remains in
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## Unreleased — N5 polish (playground N5 Hear, doc warnings)
+
+- **Playground: N5 Hear.** The N5 tab now shows a **Hear key (N5)** box, like the
+  N2 one. It calls `octavo-n5 hear` on the N5 seed, plays the key earworm and the
+  note names, and offers WAV, MIDI, C64 `.sid` and rendered SID WAV downloads
+  (files named `octavo-n5-earworm.*`), all byte-identical to the command line.
+  `POST /api/hear` with `engine=n5` takes the 128-byte seed; the seed goes to a
+  0600 temp key file in a private temp directory that is deleted before the
+  request returns. Missing, wrong-length, non-hex and weak seeds are refused.
+  `/api/info` now reports N5 `music: true` with a `music_note`. Still
+  localhost-only. `playground/test_app.py` goes from 35 to 36 checks: the old
+  "N5 hear is refused" check is replaced by two N5 Hear checks.
+- **Docs: `cargo doc -D warnings` for N5.** Math-notation brackets in doc
+  comments (`[x]`, `[j]`, `[c]`, `[i]`, `[0]`, `[1]`, `[INV]`, `[0:16]`) were read
+  as intra-doc links. They are now escaped with backslashes in `n5/rust/src/`
+  (`iso.rs`, `gfni_benes.rs`, `key_ct.rs`, `benes_soft.rs`, `fallback.rs`,
+  `polyval_wide.rs`; these are private items, so they only failed with
+  `--document-private-items`) and in `n5/cli/src/policy.rs` (public, failed the
+  plain `cargo doc -D warnings`). Comment text only: no code, behaviour or
+  output change. The same kind of warning remains in the frozen `n4/` and
+  `archive/n2/` trees, which were left untouched.
+- **Tag:** a local annotated tag `n5-v1.0.1` marks this polished N5. The
+  existing `n5-v1.0.0` tag points at `1319f77`, before the dead-code cleanup,
+  the Field-table cache and `octavo-n5 hear`.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## Unreleased — N5 becomes the lead version
 
 - **`octavo-n5 hear` (key earworm) ported from N2** into `n5/cli/` (`src/earworm.rs`,

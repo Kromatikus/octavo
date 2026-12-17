@@ -111,7 +111,7 @@ pub(crate) fn supported() -> Vec<Kind> {
     v
 }
 
-/// POLYVAL(key, pad16(parts[0]) || pad16(parts[1]) || ...), state 0. Same as feeding each part
+/// POLYVAL(key, pad16(parts\[0\]) || pad16(parts\[1\]) || ...), state 0. Same as feeding each part
 /// to the crate with `update_padded`.
 pub(crate) fn polyval_parts(key: &[u8; 16], parts: &[&[u8]]) -> [u8; 16] {
     polyval_parts_kind(detect(), key, parts)
@@ -210,7 +210,7 @@ mod x86 {
         tail1(y, pw[0], it.remainder())
     }
 
-    /// 8 blocks per step with ymm VPCLMULQDQ; lanes of q[j] = [D(8-2j), D(7-2j)].
+    /// 8 blocks per step with ymm VPCLMULQDQ; lanes of q\[j\] = \[D(8-2j), D(7-2j)\].
     #[inline]
     #[target_feature(enable = "pclmulqdq,sse2,sse4.1,avx,avx2,vpclmulqdq")]
     unsafe fn run_avx2(mut y: __m128i, pw: &[__m128i; 16], blocks: &[u8]) -> __m128i {
@@ -241,7 +241,7 @@ mod x86 {
         run_clmul(y, pw, it.remainder())
     }
 
-    /// 16 blocks per step with zmm VPCLMULQDQ; lanes of q[j] = [D(16-4j), .., D(13-4j)].
+    /// 16 blocks per step with zmm VPCLMULQDQ; lanes of q\[j\] = \[D(16-4j), .., D(13-4j)\].
     #[inline]
     #[target_feature(enable = "pclmulqdq,sse2,sse4.1,avx,avx2,avx512f,vpclmulqdq")]
     unsafe fn run_avx512(mut y: __m128i, pw: &[__m128i; 16], blocks: &[u8]) -> __m128i {

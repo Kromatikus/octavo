@@ -12,7 +12,7 @@
 //!                S-box = Mout * t^254 * ... with a 4-multiply chain; linear
 //!                maps by VPSHUFB nibble tables (register-resident tables,
 //!                index = secret, address = public).
-//!   * `Avx2Gfni` AVX2 + GFNI (VEX 256-bit GF2P8AFFINE[INV]QB), 4 blocks/pass.
+//!   * `Avx2Gfni` AVX2 + GFNI (VEX 256-bit GF2P8AFFINE\[INV\]QB), 4 blocks/pass.
 //!
 //! Homemade; for real secrets use AES-GCM-SIV, age, or libsodium.
 
@@ -341,7 +341,7 @@ unsafe fn matvec<O: Ops, const N: usize>(m: &[[u8; N]; N], x: &mut [O::V], k: &F
     }
 }
 
-/// Dyadic Karatsuba: M[i][j] = c[i^j], 27 muls for 8x8 (was 64) and 81 for 16x16 (was 256).
+/// Dyadic Karatsuba: M\[i\]\[j\] = c\[i^j\], 27 muls for 8x8 (was 64) and 81 for 16x16 (was 256).
 /// `pre(x0+x1)` is `pre(x0)+pre(x1)` because xtime is linear.
 #[inline(always)]
 unsafe fn kara2<O: Ops>(c0: u8, c1: u8, p0: &O::Pre, p1: &O::Pre, k: &FbKey) -> (O::V, O::V) {

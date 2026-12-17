@@ -510,7 +510,7 @@
   }
 
   function engineNotes() {
-    const n5 = "N5 is the lead version. It needs a 128-byte seed. Seal uses the official octavo-n5 CLI: SN5F (chunked 0x2E POLYVAL-SIV) by default, or 0x32 streaming. N5 cannot open N4, N2 or N3 files, and it has no earworm. N5 has had no outside review, and its bounds past one round are solver results, not proofs.";
+    const n5 = "N5 is the lead version. It needs a 128-byte seed. Seal uses the official octavo-n5 CLI: SN5F (chunked 0x2E POLYVAL-SIV) by default, or 0x32 streaming. N5 cannot open N4, N2 or N3 files. Hear key (N5) plays the key earworm from the N5 seed (octavo-n5 hear). N5 has had no outside review, and its bounds past one round are solver results, not proofs.";
     const n4 = "N4 is frozen and kept alongside N5. It needs a 128-byte seed. Seal uses the official octavo-n4 CLI: SN4F (chunked 0x1C) by default, or 0x22 streaming. N4 cannot open N5, N2 or leftover N3 (SN3C/ / SN3F/) files. A display-only earworm can be rendered from a sealed blob.";
     const n2 = "N2 is the legacy cipher. A 32-byte app key seals a v6 message (up to 127 bytes). Longer text, or a 128-byte seed, uses the v9 rehearsal stream. Cross-opening an N4 or leftover N3 blob will be rejected.";
     const vetted = state.vettedLive
@@ -534,11 +534,14 @@
     if (fmtRow) fmtRow.hidden = state.engine !== "n4";
     const fmtRow5 = $("n5-format-row");
     if (fmtRow5) fmtRow5.hidden = state.engine !== "n5";
-    hearBox.style.display = (state.engine === "n2" || state.engine === "n4") ? "block" : "none";
+    hearBox.style.display = (state.engine === "n5" || state.engine === "n2" || state.engine === "n4") ? "block" : "none";
     const hearLabel = $("hear-label");
     const hearHint = $("hear-hint");
     const hearBtn = $("btn-hear");
     if (state.engine === "n5") {
+      if (hearLabel) hearLabel.textContent = "Hear key (N5)";
+      if (hearHint) hearHint.textContent = "Plays the official N5 key earworm (octavo-n5 hear) — a short tune derived one-way from the N5 seed, so you can check a seed by ear. The tune is not the key.";
+      if (hearBtn) hearBtn.textContent = "Hear key (N5)";
       keyLabel.textContent = "N5 seed (128-byte hex)";
       keyEl.placeholder = "256 hex digits";
       if (state.keys.n5_seed) keyEl.value = state.keys.n5_seed;
@@ -729,7 +732,8 @@
     clearStatus();
     try {
       const payload = keyPayload();
-      payload.engine = state.engine === "n4" ? "n4" : "n2";
+      payload.engine = (state.engine === "n5" || state.engine === "n4") ? state.engine : "n2";
+      if (payload.engine === "n5" && !(payload.seed || "").trim()) throw new Error("Enter or generate an N5 seed first, then hear its earworm.");
       if (payload.engine === "n4") {
         payload.blob_hex = blobEl.value.trim();
         if (!payload.blob_hex) throw new Error("Seal an N4 message first, then hear the earworm from that blob.");
@@ -745,21 +749,27 @@
       player.src = url;
       player.hidden = false;
       const links = $("hear-links");
+      const dlPrefix = payload.engine === "n5" ? "octavo-n5-earworm" : "octavo-earworm";
       const parts = [
-        '<a download="octavo-earworm.wav" href="' + url + '">Download WAV</a>'
+        '<a download="' + dlPrefix + '.wav" href="' + url + '">Download WAV</a>'
       ];
       if (data.midi_b64) {
         const m = Uint8Array.from(atob(data.midi_b64), (c) => c.charCodeAt(0));
         const mu = URL.createObjectURL(new Blob([m], { type: "audio/midi" }));
-        parts.push('<a download="octavo-earworm.mid" href="' + mu + '">Download MIDI</a>');
+        parts.push('<a download="' + dlPrefix + '.mid" href="' + mu + '">Download MIDI</a>');
       }
       if (data.sid_b64) {
         const s = Uint8Array.from(atob(data.sid_b64), (c) => c.charCodeAt(0));
         const su = URL.createObjectURL(new Blob([s], { type: "application/octet-stream" }));
-        parts.push('<a download="octavo-earworm.sid" href="' + su + '">Download SID</a>');
+        parts.push('<a download="' + dlPrefix + '.sid" href="' + su + '">Download SID</a>');
+      }
+      if (data.sid_wav_b64) {
+        const w = Uint8Array.from(atob(data.sid_wav_b64), (c) => c.charCodeAt(0));
+        const wu = URL.createObjectURL(new Blob([w], { type: "audio/wav" }));
+        parts.push('<a download="' + dlPrefix + '-sid.wav" href="' + wu + '">Download SID WAV</a>');
       }
       links.innerHTML = parts.join("");
-      showStatus("Earworm ready (" + data.wav_bytes + " byte WAV). This is display-only art — not a way to hide a secret.\n" + HONEST, true);
+      showStatus("Earworm ready (" + data.wav_bytes + " byte WAV)." + (data.notes ? " Notes: " + data.notes + "." : "") + " This is display-only art — not a way to hide a secret.\n" + HONEST, true);
       player.play().catch(() => {});
     } catch (e) {
       showStatus(e.message, false);

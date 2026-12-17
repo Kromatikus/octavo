@@ -43,7 +43,7 @@ unsafe fn benes_inv_vec(s: __m512i) -> __m512i {
     _mm512_loadu_si512(out.as_ptr() as *const _)
 }
 
-/// Switch masks for out[j] = in[src[j]]. masks[st*32 + k] is 0 or !0.
+/// Switch masks for out\[j\] = in\[src\[j\]\]. masks\[st*32 + k\] is 0 or !0.
 unsafe fn benes_route(src: &[u8; 64]) -> [u32; BENES_WORDS] {
     // fallback1: hardware PEXT only where it is fast and data-independent.
     if crate::benes_soft::hw_pext_ok() {
@@ -63,7 +63,7 @@ unsafe fn benes_route_softpext(src: &[u8; 64]) -> [u32; BENES_WORDS] {
     benes_route_core(src, crate::benes_soft::pext_pub)
 }
 
-/// Switch masks for out[j] = in[src[j]]; `pext` is only ever called with a
+/// Switch masks for out\[j\] = in\[src\[j\]\]; `pext` is only ever called with a
 /// public mask.
 #[inline(always)]
 unsafe fn benes_route_core(src: &[u8; 64], pext: impl Fn(u64, u64) -> u64) -> [u32; BENES_WORDS] {
@@ -218,7 +218,7 @@ unsafe fn benes_pass_c(h: &mut [__m512i; 64], mk: &[u32; BENES_WORDS], fwd: bool
     }
 }
 
-/// Gather h[c] <- h[src[c]] (fwd) or its inverse scatter (!fwd).
+/// Gather h\[c\] <- h\[src\[c\]\] (fwd) or its inverse scatter (!fwd).
 #[inline]
 #[target_feature(enable = "gfni,avx512f,avx512bw,avx512vl,avx512vbmi,ssse3,avx2")]
 unsafe fn benes_apply_z(h: &mut [__m512i; 64], mk: &[u32; BENES_WORDS], fwd: bool) {

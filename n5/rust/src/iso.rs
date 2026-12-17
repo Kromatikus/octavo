@@ -1,4 +1,4 @@
-//! Field isomorphism between GF(2)[x]/0x1F5 and the AES field GF(2)[x]/0x11B,
+//! Field isomorphism between GF(2)\[x\]/0x1F5 and the AES field GF(2)\[x\]/0x11B,
 //! plus helpers to express keyed S-boxes as AES-field affine·inverse·affine maps
 //! for GF2P8AFFINEQB / GF2P8AFFINEINVQB. The data-path field stays 0x1F5;
 //! this iso is only used to drive the AES-field inversion inside GFNI.

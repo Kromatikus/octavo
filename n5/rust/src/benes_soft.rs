@@ -47,7 +47,7 @@ fn to_words(v: &[u8; 64]) -> [u64; 8] {
     w
 }
 
-/// out[j] = v[idx[j] & 63], constant time in idx and v.
+/// out\[j\] = v\[idx\[j\] & 63\], constant time in idx and v.
 fn gather(idx: &[u8; 64], v: &[u8; 64]) -> [u8; 64] {
     let vw = to_words(v);
     let mut out = [0u8; 64];
@@ -83,7 +83,7 @@ fn lt_mask(a: u8, b: u8) -> u8 {
     (((a as u16).wrapping_sub(b as u16)) >> 8) as u8
 }
 
-/// Benes switch bits for out[j] = in[src[j]]: bit k of word st = switch k of
+/// Benes switch bits for out\[j\] = in\[src\[j\]\]: bit k of word st = switch k of
 /// stage st (strides 32,16,8,4,2,1,2,4,8,16,32).
 pub(crate) fn benes_route_bits(src: &[u8; 64]) -> [u32; 11] {
     let mut s = *src;

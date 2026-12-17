@@ -57,7 +57,7 @@ fn ct_cond_swap_u8_at(a: &mut [u8], i: usize, l: usize, swap: u8) {
     a[l] ^= t;
 }
 
-/// Bitonic sort of (tag, original index). Returns a permutation: out[i] is the
+/// Bitonic sort of (tag, original index). Returns a permutation: out\[i\] is the
 /// original index that lands in position i (sorted by tag, then index).
 pub(crate) fn shuffle_from_tags<const N: usize>(tags: &[u64; N]) -> [u8; N] {
     debug_assert!(N.is_power_of_two() && N > 0 && N <= 256);

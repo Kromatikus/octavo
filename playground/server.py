@@ -1541,6 +1541,90 @@ def n4_hear(obj: dict) -> dict[str, Any]:
     return out
 
 
+def n5_hear(obj: dict) -> dict[str, Any]:
+    """Key earworm from the N5 seed (`octavo-n5 hear`): WAV, MIDI, C64 .sid and SID WAV.
+
+    The seed goes into a 0600 temp key file in a private temp directory; the
+    directory and every file in it are deleted before the request returns.
+    The tune is derived one-way from the seed; it is not the key.
+    """
+    _n5_need_bin()
+    seed = _n5_seed_from(obj, action="hear")
+    with _temp_workspace("octavo_n5_") as d:
+        key_path = os.path.join(d, "key")
+        wav_path = os.path.join(d, "earworm.wav")
+        midi_path = os.path.join(d, "earworm.mid")
+        sid_path = os.path.join(d, "earworm.sid")
+        sid_wav_path = os.path.join(d, "earworm.sid.wav")
+        _write_0600(key_path, seed.hex().encode("ascii") + b"\n")
+        cmd = [
+            str(N5_BIN),
+            "hear",
+            "--key",
+            key_path,
+            "--wav",
+            wav_path,
+            "--midi",
+            midi_path,
+            "--sid",
+            sid_path,
+            "--sid-wav",
+            sid_wav_path,
+        ]
+        r = subprocess.run(cmd, capture_output=True, timeout=HEAR_TIMEOUT)
+        if r.returncode != 0:
+            err = _cli_err(r)
+            if err.startswith("octavo-n5:"):
+                err = err[len("octavo-n5:") :].strip()
+            raise AppError(err or "octavo-n5 hear failed")
+
+        def _read(path: str) -> Optional[bytes]:
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except OSError:
+                return None
+
+        wav = _read(wav_path)
+        midi = _read(midi_path)
+        sid = _read(sid_path)
+        sid_wav = _read(sid_wav_path)
+        notes = ""
+        for ln in (r.stdout or b"").decode("utf-8", errors="replace").splitlines():
+            ln = ln.strip()
+            if ln and not ln.startswith("WARNING:") and "homemade" not in ln.lower():
+                notes = ln
+                break
+
+    def _is_wav(b: Optional[bytes]) -> bool:
+        return bool(b) and len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WAVE"
+
+    if not _is_wav(wav):
+        raise AppError("octavo-n5 hear did not return a valid WAV file", 500)
+
+    out: dict[str, Any] = {
+        "ok": True,
+        "warning": HONEST,
+        "engine": "n5",
+        "wav_b64": _b64(wav),
+        "wav_bytes": len(wav),
+        "content_type": "audio/wav",
+        "note": "Display-only N5 key earworm (octavo-n5 hear); the tune is not the key and cannot give it back.",
+    }
+    if notes:
+        out["notes"] = notes
+    if midi:
+        out["midi_b64"] = _b64(midi)
+        out["midi_bytes"] = len(midi)
+    if sid:
+        out["sid_b64"] = _b64(sid)
+        out["sid_bytes"] = len(sid)
+    if _is_wav(sid_wav):
+        out["sid_wav_b64"] = _b64(sid_wav)
+        out["sid_wav_bytes"] = len(sid_wav)
+    return out
+
+
 def hear_key(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "n2").strip().lower()
     if engine == "n3":
@@ -1549,10 +1633,7 @@ def hear_key(obj: dict) -> dict[str, Any]:
             "and N2 (key). Previous N3 remains in git history at commit a1b378a."
         )
     if engine == "n5":
-        raise AppError(
-            "N5 has no music/earworm feature (octavo-n5 has no `music` subcommand). "
-            "Hear is offered for N4 (sealed blob) and N2 (key)."
-        )
+        return n5_hear(obj)
     if engine == "n4":
         return n4_hear(obj)
     if engine == "vetted":
@@ -1659,7 +1740,8 @@ def api_info() -> dict[str, Any]:
             "build": N5_BUILD_CMD,
             "expected": N5_EXPECTED,
             "backends": N4_BACKEND_INFO,
-            "music": False,
+            "music": True,
+            "music_note": "octavo-n5 hear renders the N5 key earworm (WAV, MIDI, C64 .sid, SID WAV) from the 128-byte seed. Display-only; the tune is not the key.",
             "note": "N5 has had no outside review. Bounds past one round are solver results, not proofs. N5 cannot open N4 files.",
         },
         "n4": {

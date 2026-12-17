@@ -749,7 +749,7 @@ def main() -> int:
             expect(st == 200 and info.get("default_engine") == "n5", f"N5 should be the default engine: {info.get('default_engine')}")
             n5i = info.get("n5") or {}
             expect(n5i.get("formats") and n5i.get("available"), f"N5 info missing or CLI not built: {n5i}")
-            expect(n5i.get("music") is False, "N5 has no music feature")
+            expect(n5i.get("music") is True, "N5 hear (key earworm) should be offered")
             expect("outside review" in n5i.get("note", ""), "N5 note should state it has had no outside review")
             expect(info["n4"].get("available"), "N4 should still be available alongside N5")
             expect("n5" in info.get("file", {}), "N5 file note missing from /api/info")
@@ -988,11 +988,80 @@ def main() -> int:
             })
             expect(st >= 400 and data.get("ok") is False, f"N5 should reject an N3 file: {st} {data}")
 
-        def n5_hear_refused():
+        def n5_hear_key_earworm():
+            import base64
+            import glob
+            import tempfile as _tempfile
+            keys = keygen.cache
+            seed = keys["n5_seed"]
+
+            def temps():
+                return set(glob.glob("/tmp/octavo_n5_*")) | set(glob.glob("/tmp/octavo_app_*")) | set(glob.glob("/tmp/octavo_n4_*"))
+
+            before = temps()
+            st, data = http("POST", f"{base}/api/hear", {"engine": "n5", "seed": seed}, timeout=90)
+            expect(st == 200 and data.get("ok"), f"N5 hear failed: {st} {data}")
+            expect(data.get("engine") == "n5", f"N5 hear engine label: {data.get('engine')}")
+            wav = base64.b64decode(data["wav_b64"])
+            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"N5 hear not a RIFF/WAV: {wav[:16]!r}")
+            expect(len(wav) > 44 and data.get("wav_bytes") == len(wav), "N5 WAV is too short or size mismatch")
+            midi = base64.b64decode(data.get("midi_b64", ""))
+            expect(midi[:4] == b"MThd", f"N5 hear MIDI missing or not a MIDI file: {midi[:8]!r}")
+            sid = base64.b64decode(data.get("sid_b64", ""))
+            expect(sid[:4] == b"PSID", f"N5 hear SID missing or not a PSID file: {sid[:8]!r}")
+            sid_wav = base64.b64decode(data.get("sid_wav_b64", ""))
+            expect(sid_wav[:4] == b"RIFF" and sid_wav[8:12] == b"WAVE", f"N5 hear SID WAV missing or invalid: {sid_wav[:16]!r}")
+            expect(bool(data.get("notes")), "N5 hear should return the note names")
+            expect(seed not in json.dumps(data), "N5 hear response must not echo the seed")
+            expect("homemade" in data.get("warning", ""), "N5 hear should carry the honest warning")
+
+            # Same seed gives the same tune; a different seed gives a different one.
+            st, again = http("POST", f"{base}/api/hear", {"engine": "n5", "seed_hex": seed}, timeout=90)
+            expect(st == 200 and again.get("wav_b64") == data["wav_b64"], "N5 hear is not deterministic for one seed")
+            st, other = http("POST", f"{base}/api/hear", {"engine": "n5", "seed": keys["n4_seed"]}, timeout=90)
+            expect(st == 200 and other.get("ok") and other.get("wav_b64") != data["wav_b64"],
+                   f"a different seed should give a different N5 earworm: {st}")
+
+            # The playground output is exactly what octavo-n5 hear writes on the command line.
+            n5_bin = (http("GET", f"{base}/api/info")[1].get("n5") or {}).get("binary")
+            expect(n5_bin and os.path.isfile(n5_bin), f"octavo-n5 binary path missing from /api/info: {n5_bin}")
+            with _tempfile.TemporaryDirectory(prefix="octavo_pgtest_hear_", dir=str(HERE.parent.parent)) as d:
+                kp = os.path.join(d, "key")
+                fd = os.open(kp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                os.write(fd, seed.encode("ascii") + b"\n")
+                os.close(fd)
+                outs = {k: os.path.join(d, n) for k, n in (("wav", "a.wav"), ("midi", "a.mid"), ("sid", "a.sid"), ("sid_wav", "a.sid.wav"))}
+                r = subprocess.run([n5_bin, "hear", "--key", kp, "--wav", outs["wav"], "--midi", outs["midi"],
+                                    "--sid", outs["sid"], "--sid-wav", outs["sid_wav"]], capture_output=True, timeout=90)
+                expect(r.returncode == 0, f"CLI octavo-n5 hear failed: {r.stderr!r}")
+                for k, blob in (("wav", wav), ("midi", midi), ("sid", sid), ("sid_wav", sid_wav)):
+                    with open(outs[k], "rb") as f:
+                        expect(f.read() == blob, f"playground N5 hear {k} differs from octavo-n5 hear {k}")
+
+            # Temp key files are deleted before the request returns.
+            leftover = temps() - before
+            expect(not leftover, f"temp dirs left behind after N5 hear: {sorted(leftover)}")
+
+            # UI: the N5 engine shows the Hear key (N5) box.
+            with urllib.request.urlopen(urllib.request.Request(f"{base}/", headers={"Accept": "text/html"}), timeout=5) as res:
+                html = res.read().decode("utf-8")
+            expect('state.engine === "n5" || state.engine === "n2"' in html, "N5 Hear box is not shown for the N5 engine")
+            expect('"Hear key (N5)"' in html, "N5 Hear label missing")
+            n5_hear_key_earworm.detail = f"WAV {len(wav)} B, MIDI {len(midi)} B, SID {len(sid)} B, SID WAV {len(sid_wav)} B; identical to CLI"
+
+        def n5_hear_bad_seeds():
+            for label, body in (
+                ("missing seed", {"engine": "n5"}),
+                ("short seed", {"engine": "n5", "seed": "11" * 32}),
+                ("non-hex seed", {"engine": "n5", "seed": "zz" * 128}),
+                ("all-zero seed", {"engine": "n5", "seed": "00" * 128}),
+            ):
+                st, data = http("POST", f"{base}/api/hear", body, timeout=60)
+                expect(st >= 400 and data.get("ok") is False, f"N5 hear should reject {label}: {st} {data}")
+                expect(bool(data.get("error")), f"N5 hear {label} should return an error message")
+            # A blob alone (the old N4-style request) is not enough for N5 hear, which needs the seed.
             st, data = http("POST", f"{base}/api/hear", {"engine": "n5", "blob_hex": n5_roundtrip.blob})
-            expect(st >= 400 and data.get("ok") is False, f"N5 hear should be refused: {st} {data}")
-            low = data.get("error", "").lower()
-            expect("n5" in low and "no music" in low, f"clear N5-has-no-music error expected: {data}")
+            expect(st >= 400 and data.get("ok") is False, f"N5 hear without a seed should be refused: {st} {data}")
 
         def vectors_n5():
             st, data = http("POST", f"{base}/api/vectors/run", {"suite": "n5"}, timeout=180)
@@ -1011,7 +1080,8 @@ def main() -> int:
         check("N5 tamper, AD mismatch, wrong key and bad seeds are rejected", n5_tamper_wrong_key_and_bad_keys)
         check("N5 and N4 (and N2/N3) reject each other's blobs with clear errors", n5_n4_cross_rejection)
         check("N5 SN5F and 0x32 file round-trips; tamper, AD, N4 and N3 files rejected", file_n5_roundtrip)
-        check("N5 hear is refused (no music feature)", n5_hear_refused)
+        check("N5 hear returns the key earworm (WAV, MIDI, SID, SID WAV) matching octavo-n5 hear; temp files deleted", n5_hear_key_earworm)
+        check("N5 hear rejects missing, short, non-hex and weak seeds", n5_hear_bad_seeds)
         check("Vector runner: N5 block + 0x2E + 0x32 (18/18)", vectors_n5)
 
         # Shut the server down via the token if we have it; otherwise terminate.
