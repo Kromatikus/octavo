@@ -49,7 +49,7 @@ From the repository root:
 
 ```bash
 python3 playground/server.py          # http://127.0.0.1:8780/
-python3 -B playground/test_app.py     # automated checks (N5, N4, N2, and vetted; 36 checks)
+python3 -B playground/test_app.py     # automated checks (N5, N4, N2, and vetted; 37 checks)
 ```
 
 The legacy N2 Python cipher (`archive/n2/sneak_n2.py`, `archive/n2/octavo.py`) and the published vectors in `archive/n2/score/`, `archive/n2/independent_check/`, `n4/vectors/` (N4 KATs) and `n5/vectors/` (N5 KATs) are used from this repository. The page also serves the existing `logo.png` and `archive/n2/sneak-staff-n2.png` (not redrawn). The playground covers N5, N4 and N2. The Check tab's N5 suite (18 vectors: block, 0x2E, 0x32) runs the slow Python reference in `n5/python/` against `n5/vectors/`; it does not run the Rust crate (`n5/tools/verify.sh` does that).

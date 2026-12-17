@@ -10,6 +10,7 @@ Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, o
 from __future__ import annotations
 
 import json
+import re
 import os
 import socket
 import subprocess
@@ -1063,6 +1064,20 @@ def main() -> int:
             st, data = http("POST", f"{base}/api/hear", {"engine": "n5", "blob_hex": n5_roundtrip.blob})
             expect(st >= 400 and data.get("ok") is False, f"N5 hear without a seed should be refused: {st} {data}")
 
+        def hidden_attribute_css():
+            # Regression: .flip-row/.bar set display: flex, which used to override the
+            # browser's [hidden] { display: none }, so the N4 format dropdown showed on
+            # the N5 tab (and empty section bars showed before sealing).
+            with urllib.request.urlopen(urllib.request.Request(f"{base}/", headers={"Accept": "text/html"}), timeout=5) as res:
+                html = res.read().decode("utf-8")
+            css = re.sub(r"\s+", "", html)
+            expect("[hidden]{display:none!important;}" in css or "[hidden]{display:none!important}" in css,
+                   "page CSS must make the hidden attribute win over display rules")
+            for row in ("n5-format-row", "n4-format-row"):
+                expect(re.search(r'<div id="' + row + r'"[^>]*\shidden>', html) is not None, f"{row} should start hidden")
+            expect('fmtRow.hidden = state.engine !== "n4"' in html, "N4 format row should be shown only for N4")
+            expect('fmtRow5.hidden = state.engine !== "n5"' in html, "N5 format row should be shown only for N5")
+
         def vectors_n5():
             st, data = http("POST", f"{base}/api/vectors/run", {"suite": "n5"}, timeout=180)
             expect(st == 200 and data.get("ok"), f"n5 vectors failed: {st} {data}")
@@ -1082,6 +1097,7 @@ def main() -> int:
         check("N5 SN5F and 0x32 file round-trips; tamper, AD, N4 and N3 files rejected", file_n5_roundtrip)
         check("N5 hear returns the key earworm (WAV, MIDI, SID, SID WAV) matching octavo-n5 hear; temp files deleted", n5_hear_key_earworm)
         check("N5 hear rejects missing, short, non-hex and weak seeds", n5_hear_bad_seeds)
+        check("Hidden attribute wins over display:flex (N4 format dropdown hidden on N5 tab)", hidden_attribute_css)
         check("Vector runner: N5 block + 0x2E + 0x32 (18/18)", vectors_n5)
 
         # Shut the server down via the token if we have it; otherwise terminate.

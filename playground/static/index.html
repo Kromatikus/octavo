@@ -205,6 +205,8 @@
     .sec-rest { background: #555; }
     .flip-row { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin-top: .5rem; }
     .flip-row select { width: auto; min-width: 10rem; }
+    /* The hidden attribute must win over display rules such as .flip-row/.bar { display: flex }. */
+    [hidden] { display: none !important; }
     audio { width: 100%; margin-top: .4rem; }
     footer {
       max-width: 920px;

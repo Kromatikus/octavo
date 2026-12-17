@@ -27,6 +27,14 @@ list of every historical revision; the N2 history remains in
   plain `cargo doc -D warnings`). Comment text only: no code, behaviour or
   output change. The same kind of warning remains in the frozen `n4/` and
   `archive/n2/` trees, which were left untouched.
+- **Playground display fix:** `.flip-row { display: flex }` and `.bar { display: flex }`
+  overrode the browser's `[hidden] { display: none }`, so the N4 format dropdown
+  showed on the N5 tab (and the N5 format dropdown on the N4 tab, and both on N2
+  and Vetted), and the empty section bars showed before anything was sealed. Added
+  `[hidden] { display: none !important; }`; each format dropdown now shows only on
+  its own engine tab, and the bars appear only after sealing. One new
+  `playground/test_app.py` check (37 total).
+
 - **Tag:** a local annotated tag `n5-v1.0.1` marks this polished N5. The
   existing `n5-v1.0.0` tag points at `1319f77`, before the dead-code cleanup,
   the Field-table cache and `octavo-n5 hear`.
