@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  n6:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy, rustfmt
+      - name: N6 tests (release, locked)
+        run: cargo test --release --locked --manifest-path n6/Cargo.toml
+      - name: N6 clippy + fmt
+        run: |
+          cargo clippy --release --locked --manifest-path n6/Cargo.toml -- -D warnings
+          cargo fmt --check --manifest-path n6/Cargo.toml
+
+  n5-n4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - run: bash n5/tools/verify.sh
+      - run: bash n4/tools/verify.sh
+
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - run: python3 -B playground/test_app.py

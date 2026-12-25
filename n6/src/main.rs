@@ -95,9 +95,38 @@ Notes:
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
-    f.read_exact(buf).map_err(|e| format!("read /dev/urandom: {}", e))?;
-    Ok(())
+    #[cfg(windows)]
+    {
+        // BCryptGenRandom: zero-dependency OS CSPRNG on Windows.
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut core::ffi::c_void,
+                pBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let rc = unsafe {
+            BCryptGenRandom(
+                core::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("BCryptGenRandom: status 0x{:08X}", rc as u32));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
+        f.read_exact(buf).map_err(|e| format!("read /dev/urandom: {}", e))?;
+        Ok(())
+    }
 }
 
 fn random_hex(nbytes: usize) -> Result<String, String> {
