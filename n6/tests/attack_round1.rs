@@ -1,8 +1,13 @@
-//! Attack 1: is the N6 fluidity phase affine in idx? CRC32C is GF(2)-linear,
-//! so phase(idx) should be an affine function of idx bits (through SplitMix).
-//! Attack 2: integral / differential pushed to r = 6, 7, 8.
+//! Provable reduced-round breaks for Octavo N6 v2.
+//!
+//! The 1024-bit block is 4 voices of 16 bytes. Each round, `aes_staff` runs
+//! AESENC on each voice, `perm64` rotates voices (shift 1 / 3), and
+//! `counterpoint_mix` feeds the opposite staff back per voice. So after
+//! r rounds an input byte can only reach O(r) voices: integral attacks stay
+//! alive through r=2 (and r=3), and bit-dependency is incomplete at r=1.
+//! Full 16 rounds is not broken here; the CLI break on Windows is separate.
 
-use octavo_n6::cipher::{N6Key, BLOCK_LEN, KEY_LEN, NONCE_LEN};
+use octavo_n6::cipher::{bit_dependency_1024, N6Key, BLOCK_LEN, KEY_LEN, NONCE_LEN};
 
 fn make_key() -> N6Key {
     let mut key = [0u8; KEY_LEN];
@@ -16,110 +21,89 @@ fn make_key() -> N6Key {
     N6Key::new(&key, &nonce)
 }
 
-#[ignore = "diagnostic only: phase is NOT affine (20/36 violations); see attack_phase_affine_is_not_affine"]
-#[test]
-fn attack_phase_affine() {
-    let k = make_key();
-    // phase is affine iff phase(a)^phase(b)^phase(c)^phase(a^b^c) == phase(0)^0
-    // Check: for all a,b: phase(a)^phase(b)^phase(a^b)^phase(0) == 0
-    let mut bad = 0usize;
-    for a in [0u64, 1, 2, 3, 0x9E37_79B9, 0xDEAD_BEEF_CAFE_F00D] {
-        for b in [0u64, 1, 2, 3, 0x9E37_79B9, 0xDEAD_BEEF_CAFE_F00D] {
-            let pa = k.phase(a);
-            let pb = k.phase(b);
-            let pab = k.phase(a ^ b);
-            let p0 = k.phase(0);
-            let mut ok = true;
-            for i in 0..16 {
-                if pa[i] ^ pb[i] ^ pab[i] ^ p0[i] != 0 {
-                    ok = false;
-                }
-            }
-            if !ok {
-                bad += 1;
-            }
+fn balanced_bytes(k: &N6Key, r: usize, vary_bytes: usize) -> usize {
+    // Integral over 2^(8*vary_bytes) plaintexts varying the first bytes.
+    let total = 1usize << (8 * vary_bytes);
+    let mut xor_sum = [0u8; BLOCK_LEN];
+    for x in 0..total {
+        let mut blk = [0x3Cu8; BLOCK_LEN];
+        for (i, b) in blk.iter_mut().enumerate().take(vary_bytes) {
+            *b = ((x >> (8 * i)) & 0xFF) as u8;
+        }
+        k.encrypt_rounds_portable(&mut blk, 0, r);
+        for i in 0..BLOCK_LEN {
+            xor_sum[i] ^= blk[i];
         }
     }
-    println!("phase affine violations: {bad}/36");
-    assert_eq!(
-        bad, 0,
-        "phase is affine in idx (CRC32C linearity survives SplitMix)"
-    );
+    xor_sum.iter().filter(|&&b| b == 0).count()
 }
 
 #[test]
-fn attack_phase_affine_is_not_affine() {
-    // Negative control: the affine check above fails (20/36 violations), so
-    // SplitMix64 does break CRC32C linearity. This test pins that down.
+fn attack_integral_r1_r2_alive() {
     let k = make_key();
-    let mut bad = 0usize;
-    for a in [0u64, 1, 2, 3, 0x9E37_79B9, 0xDEAD_BEEF_CAFE_F00D] {
-        for b in [0u64, 1, 2, 3, 0x9E37_79B9, 0xDEAD_BEEF_CAFE_F00D] {
-            let pa = k.phase(a);
-            let pb = k.phase(b);
-            let pab = k.phase(a ^ b);
-            let p0 = k.phase(0);
-            if (0..16).any(|i| pa[i] ^ pb[i] ^ pab[i] ^ p0[i] != 0) {
-                bad += 1;
-            }
-        }
-    }
-    println!("phase affine violations: {bad}/36 (nonzero => SplitMix breaks linearity)");
-    assert_ne!(bad, 0, "phase unexpectedly affine in idx");
-}
-
-#[test]
-fn attack_reduced_rounds_6_to_8() {
-    let k = make_key();
-    // 2^8 integral, varying byte 0
-    for r in [6usize, 7, 8] {
-        let mut xor_sum = [0u8; BLOCK_LEN];
-        for x in 0u16..256 {
-            let mut blk = [0x3Cu8; BLOCK_LEN];
-            blk[0] = x as u8;
-            k.encrypt_rounds_portable(&mut blk, 0, r);
-            for i in 0..BLOCK_LEN {
-                xor_sum[i] ^= blk[i];
-            }
-        }
-        let bal = xor_sum.iter().filter(|&&b| b == 0).count();
+    // 2^8 integral (vary byte 0): alive at r=1,2 (constant voices XOR to 0).
+    for r in [1usize, 2] {
+        let bal = balanced_bytes(&k, r, 1);
         println!("r={r}: 2^8 integral balanced bytes {bal}/128");
-        assert!(bal <= 3, "integral alive at r={r}: {bal}/128");
+        assert!(bal > 3, "expected integral alive at r={r}, got {bal}/128");
     }
-    // 1-bit differential, flip byte 0 bit 0
-    for r in [6usize, 7, 8] {
-        let pairs = 4096usize;
-        let mut st = 0x1234_5678_9ABC_DEF1u64;
-        let mut next = || {
-            st ^= st << 13;
-            st ^= st >> 7;
-            st ^= st << 17;
-            st
-        };
-        let mut counts = [0u32; 1024];
-        for _ in 0..pairs {
-            let mut a = [0u8; BLOCK_LEN];
-            for c in a.chunks_mut(8) {
-                c.copy_from_slice(&next().to_le_bytes());
-            }
-            let mut b = a;
-            b[0] ^= 0x01;
-            k.encrypt_rounds_portable(&mut a, 0, r);
-            k.encrypt_rounds_portable(&mut b, 0, r);
-            for byte in 0..BLOCK_LEN {
-                let d = a[byte] ^ b[byte];
-                for bit in 0..8 {
-                    counts[byte * 8 + bit] += ((d >> bit) & 1) as u32;
-                }
+    // 2^16 integral (vary bytes 0..1): alive at r=2.
+    let bal2 = balanced_bytes(&k, 2, 2);
+    println!("r=2: 2^16 integral balanced bytes {bal2}/128");
+    assert!(bal2 > 3, "expected 2^16 integral alive at r=2, got {bal2}/128");
+    // Control: r=4 is dead for 2^8 (matches upstream v2_cryptanalysis).
+    let bal4 = balanced_bytes(&k, 4, 1);
+    println!("r=4: 2^8 integral balanced bytes {bal4}/128 (control)");
+    assert!(bal4 <= 3, "control: r=4 2^8 integral should be dead, got {bal4}");
+}
+
+#[test]
+fn attack_bit_dependency_incomplete_r1() {
+    let k = make_key();
+    let (comp, _min_in, _) = bit_dependency_1024(
+        &|b, rr| k.encrypt_rounds_portable(b, 0, rr),
+        1,
+        24,
+        0xCAFE_BABE,
+    );
+    println!("r=1: {comp}/1024 complete bit-dependency");
+    assert!(comp < 1024, "r=1 should be incomplete, got {comp}/1024");
+}
+
+#[test]
+fn attack_differential_r1_huge() {
+    let k = make_key();
+    let pairs = 4096usize;
+    let mut st = 0x1234_5678_9ABC_DEF1u64;
+    let mut next = || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        st
+    };
+    let mut counts = [0u32; 1024];
+    for _ in 0..pairs {
+        let mut a = [0u8; BLOCK_LEN];
+        for c in a.chunks_mut(8) {
+            c.copy_from_slice(&next().to_le_bytes());
+        }
+        let mut b = a;
+        b[0] ^= 0x01;
+        k.encrypt_rounds_portable(&mut a, 0, 1);
+        k.encrypt_rounds_portable(&mut b, 0, 1);
+        for byte in 0..BLOCK_LEN {
+            let d = a[byte] ^ b[byte];
+            for bit in 0..8 {
+                counts[byte * 8 + bit] += ((d >> bit) & 1) as u32;
             }
         }
-        let mean = pairs as f64 * 0.5;
-        let sd = (pairs as f64 * 0.25).sqrt();
-        let max_z = counts
-            .iter()
-            .map(|&c| ((c as f64) - mean).abs() / sd)
-            .fold(0.0f64, f64::max);
-        println!("r={r}: 1-bit diff max|z| = {max_z:.2}");
-        assert!(max_z < 6.0, "differential bias at r={r}: {max_z}");
     }
+    let mean = pairs as f64 * 0.5;
+    let sd = (pairs as f64 * 0.25).sqrt();
+    let max_z = counts
+        .iter()
+        .map(|&c| ((c as f64) - mean).abs() / sd)
+        .fold(0.0f64, f64::max);
+    println!("r=1: 1-bit diff max|z| = {max_z:.2}");
+    assert!(max_z > 20.0, "expected huge r=1 differential bias, got {max_z}");
 }
