@@ -16,9 +16,10 @@ what the self-checks do and do not guarantee.
 There is no CI on this repository yet. Please run the tests locally before
 opening a pull request.
 
-N5 (lead version) and N4 (frozen), with rustc 1.100 and `RUSTFLAGS=-D warnings`:
+N6 v2 (primary version), N5 (legacy) and N4 (frozen), with rustc 1.100 and `RUSTFLAGS=-D warnings`:
 
 ```bash
+n6/verify.sh
 n5/tools/verify.sh
 n4/tools/verify.sh
 ```

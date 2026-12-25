@@ -2,6 +2,9 @@
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+- **N6 v2** (primary version): in-house reduced-round checks only (integral, differential
+  and 1024x1024 bit-dependency tests in `n6/tests/v2_cryptanalysis.rs`) and mutation checks;
+  no outside formal cryptanalysis.
 - **N5**: no dedicated attack campaign yet. N5 inherits N4's linear layers and the
   plain SM4 S-box; the byte-model bound rerun for N5 is in
   [n5/tools/bound/README.md](n5/tools/bound/README.md), and the N4 attack regression

@@ -1,0 +1,140 @@
+# Octavo N6 v2 (primary version)
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
+N6 v2 is the primary Octavo version. It is a new 1024-bit (128-byte) block design,
+separate from N5: 16 rounds of Treble/Bass counterpoint (one 64-byte staff runs
+AESENC-based substitution with a shell-bridge byte permutation while the other runs
+a carry-less multiply and 64-bit lane rotates, then the roles swap), plus a
+per-block CRC32C + SplitMix64 "fluidity" phase mixed into the round keys and
+whitening. A SHA-256 key schedule (domain `"OCTAVO-N6-CORE-V2"`) takes a 32-byte
+key and a 16-byte nonce.
+
+N6 shares no keys, labels or formats with N5, N4 or N2. `octavo-n6` refuses N5
+(`SN5F/`) files with "unrecognized magic header", and `octavo-n5` refuses N6 files.
+There is no converter. N5 (`n5/`, tag `n5-v1.0.1`), N4 and archived N2 are kept
+unchanged in this repository.
+
+## What is in N6 v2
+
+- **`SN6C` POLYVAL-SIV AEAD**: nonce-misuse-resistant single-shot mode.
+  Wire format `SN6C` (4) || version 0x01 || nonce (16) || tag (32) || ciphertext; 53 bytes overhead.
+- **`SN6F` chunked streaming**: bounded-memory authenticated streaming (default 64 KiB chunks),
+  with optional multi-threaded wave processing (`--threads N`, `0` = auto). Multi-threaded
+  output is byte-identical to single-threaded output.
+- **`SN6P` passphrase envelope**: RFC 7914 `scrypt` (N=32768, r=8, p=1, random 16-byte salt),
+  30-byte header bound into the inner AAD.
+- **Zero external dependencies**: SHA-256, POLYVAL (RFC 8452) and scrypt are implemented in this crate.
+- **Four byte-identical core backends**: AVX-512 (VAES, VPCLMULQDQ, VBMI), AVX2+AES-NI,
+  ARM64 NEON+AES+PMULL+CRC32, and portable. POLYVAL backends: AVX-512 VPCLMULQDQ,
+  AVX2 VPCLMULQDQ, PCLMULQDQ, ARM64 PMULL, portable.
+- **`hear`**: `octavo-n6 hear` renders a ~7.2 s fluid musical WAV; `octavo-n6 hear --sid`
+  renders a ~29.5 s Commodore 64 SID-style 3-voice chiptune WAV. Both are display-only
+  sound derived from the key material; they are not the key.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `Cargo.toml`, `Cargo.lock` | crate `octavo-n6` (library `octavo_n6` + CLI `octavo-n6`), no dependencies |
+| `src/` | `cipher.rs` (core), `x86.rs`, `arm.rs`, `aead.rs` (SN6C), `stream.rs` (SN6F), `scrypt.rs` (SN6P), `polyval.rs`, `sha256.rs`, `hear.rs`, `lib.rs`, `main.rs` (CLI) |
+| `tests/` | frozen KATs and tamper tests, adversarial audit tests, audit-fix regressions (RFC 7914 scrypt KATs), phase differential test, v2 reduced-round cryptanalysis checks, v2 upgrade tests (parallel SN6F, `hear --sid`) |
+| `verify.sh` | full verification (see below) |
+
+This folder differs from the lab copy in two packaging details only: `verify.sh` writes its
+demo WAV into its temporary directory instead of the source folder, and `.gitignore`
+ignores `target/`, `*.wav` and `*.log`. No source or test file changed.
+
+## Build and quick start
+
+Needs [Rust](https://rustup.rs) (the lab used rustc 1.100). From the repository root:
+
+```bash
+export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
+export RUSTFLAGS="-D warnings"
+cargo build --release --locked --manifest-path n6/Cargo.toml
+BIN=n6/target/release/octavo-n6
+
+# 32-byte key as 64 hex digits
+KEY=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+
+# Streaming SN6F (default), optionally parallel
+$BIN enc --in file.bin --out file.sn6f --key-hex $KEY --aad "label"
+$BIN enc --in file.bin --out file.sn6f --key-hex $KEY --aad "label" --threads 4
+$BIN dec --in file.sn6f --out file.bin --key-hex $KEY --aad "label"
+
+# Single-shot SN6C AEAD
+$BIN enc --mode aead --in file.bin --out file.sn6c --key-hex $KEY --aad "label"
+
+# Passphrase (SN6P envelope + scrypt), stdin/stdout
+$BIN enc --passphrase "correct horse" --aad "label" < file.bin > file.sn6p
+$BIN dec --passphrase "correct horse" --aad "label" < file.sn6p > file.bin
+
+$BIN selftest
+$BIN bench --bytes 1048576            # add --threads N for the parallel SN6F numbers
+```
+
+`--out` writes atomically (temp file + rename on success only). `dec` buffers output
+until every check passes unless `--stream-stdout` is given.
+
+## Hear: fluid audio and C64 SID chiptune
+
+```bash
+# Fluid audio: ~7.2 s, 44.1 kHz 16-bit mono WAV (635,084 bytes)
+$BIN hear --out fluid.wav
+$BIN hear --out fluid.wav --key-hex $KEY
+
+# C64 SID chiptune: ~29.5 s, 44.1 kHz 16-bit mono WAV (2,605,552 bytes)
+$BIN hear --sid --out sid.wav
+$BIN hear --sid --out sid.wav --key-hex $KEY
+```
+
+`hear` requires `--out PATH.wav`. Without a key or passphrase it uses a fixed demo key.
+A passphrase is stretched with scrypt (domain `"OCTAVO-N6-HEAR-V1"`). `octavo-n6 --help`
+lists the `hear` line with `[--sid]`.
+
+## Tests
+
+```bash
+n6/verify.sh
+```
+
+`verify.sh` runs, with `RUSTFLAGS="-D warnings"` and `RUSTDOCFLAGS="-D warnings"`:
+x86_64 `cargo test` (debug and release), `cargo doc --no-deps`, an ARM64
+cross-compile with the QEMU test suite and `selftest`, and CLI smoke checks
+(SN6F round trip, parallel vs single-thread byte identity, SN6P+SN6C via
+stdin/stdout, tamper rejection with no output left behind, fluid and SID WAV checks).
+
+On the lab machine (8-core Intel Xeon, AVX-512/VAES): 51/51 tests pass on x86_64
+in debug and in release, and 46/46 under ARM64 QEMU; `cargo doc` is clean; zero warnings.
+
+## Speed (lab machine, `octavo-n6 bench`, best backends)
+
+1 MiB payload (fits in cache), single thread:
+
+| Mode | AVX-512 enc / dec | AVX2+AES-NI enc / dec |
+|---|---|---|
+| SN6C AEAD | ~1,765–1,789 / ~1,779–1,784 MiB/s | ~659–667 / ~663–668 MiB/s |
+| SN6F stream, 1 thread | ~1,475–1,518 / ~1,143–1,167 MiB/s | ~614–623 / ~548–558 MiB/s |
+| Raw core (64-block batches) | ~2,224–2,389 / ~1,490–1,521 MiB/s | ~749–760 / ~398–400 MiB/s |
+
+64 MiB payload, SN6F streaming, AVX-512:
+
+| Threads | enc | dec |
+|---|---|---|
+| 1 | ~690–760 MiB/s | ~625–657 MiB/s |
+| 4 | ~820 MiB/s | ~780 MiB/s |
+| 8 | ~815–866 MiB/s | ~802–818 MiB/s |
+
+Large payloads run slower than 1 MiB because they leave the cache, and the
+parallel speedup on this 8-core shared box is modest. Numbers vary by a few
+percent between runs. For comparison, on the same CPU OpenSSL AES-256-GCM is
+about 10.3 GiB/s and ChaCha20-Poly1305 about 3.4 GiB/s (16 KiB buffers, single core).
+
+## Honest verdict
+
+N6 v2 has in-house tests only: frozen KATs (including RFC 8452 POLYVAL and RFC 7914
+scrypt), tamper and adversarial audit tests, cross-backend identity, reduced-round
+checks (full 1024-bit dependency by round 4), and mutation checks. It has had
+**no outside formal cryptanalysis**. ARM64 was checked under QEMU, not on native
+hardware. **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**

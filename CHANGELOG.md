@@ -6,6 +6,30 @@ list of every historical revision; the N2 history remains in
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## Unreleased — N6 v2 becomes the primary version
+
+- **New: N6 v2** in [`n6/`](n6/), now the primary Octavo version. A new 1024-bit,
+  16-round Treble/Bass counterpoint core with a per-block CRC32C + SplitMix64
+  fluidity phase and a SHA-256 key schedule; `SN6C` POLYVAL-SIV AEAD, `SN6F`
+  chunked streaming with optional parallel processing (`--threads N`, byte-identical
+  to single-threaded output), and an `SN6P` RFC 7914 `scrypt` passphrase envelope.
+  Zero external dependencies; four byte-identical core backends (AVX-512,
+  AVX2+AES-NI, ARM64 NEON+AES+PMULL+CRC32, portable). CLI `octavo-n6` with
+  `enc`, `dec`, `bench`, `selftest`, `hear` (fluid audio WAV) and `hear --sid`
+  (C64 SID chiptune WAV).
+- **Verification:** `n6/verify.sh` runs x86_64 debug and release tests, `cargo doc`,
+  an ARM64 cross-compile with QEMU tests, and CLI smoke checks, all with
+  `-D warnings`. Two packaging-only differences from the lab copy: the demo WAV
+  goes to the script's temp directory, and `n6/.gitignore` ignores `target/`,
+  `*.wav` and `*.log`. No source or test change.
+- **N5 kept intact as legacy** (`n5/`, tag `n5-v1.0.1`), along with frozen N4 and
+  archived N2. N6 and N5 refuse each other's files; there is no converter. The
+  playground still covers N5, N4, N2 and AES-GCM-SIV, not N6.
+- **Docs:** root `README.md` puts N6 v2 first and moves N5 into a Legacy section;
+  `SPEC.md`, `SECURITY.md`, `ATTACKS.md` and `CONTRIBUTING.md` index pages mention N6.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## Unreleased — N5 polish (playground N5 Hear, doc warnings)
 
 - **Playground: N5 Hear.** The N5 tab now shows a **Hear key (N5)** box, like the

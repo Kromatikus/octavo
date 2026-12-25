@@ -1,0 +1,16 @@
+[package]
+name = "octavo-n6"
+version = "0.1.0"
+edition = "2021"
+description = "Octavo N6 — 1024-bit Treble/Bass counterpoint + CRC32 fluidity cipher with POLYVAL-SIV AEAD (SN6C), chunked streaming (SN6F), and CLI"
+
+[dependencies]
+
+[[bin]]
+name = "octavo-n6"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
