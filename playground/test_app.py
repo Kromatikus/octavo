@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Automated checks for the Octavo playground (Piece 1).
 
-Starts server.py on an ephemeral localhost port, exercises N5 / N4 / N2 / vetted
+Starts server.py on an ephemeral localhost port, exercises N6 / N5 / N4 / N2 / vetted
 paths (text, files, and published vectors), and shuts the server down cleanly.
 
 Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
@@ -747,7 +747,8 @@ def main() -> int:
         # ------------------------------------------------------------------
         def n5_info_and_ui():
             st, info = http("GET", f"{base}/api/info")
-            expect(st == 200 and info.get("default_engine") == "n5", f"N5 should be the default engine: {info.get('default_engine')}")
+            expect(st == 200 and info.get("default_engine") == "n6", f"N6 should be the default engine: {info.get('default_engine')}")
+            expect((info.get("n6") or {}).get("available"), f"N6 info missing or octavo-n6 not built: {info.get('n6')}")
             n5i = info.get("n5") or {}
             expect(n5i.get("formats") and n5i.get("available"), f"N5 info missing or CLI not built: {n5i}")
             expect(n5i.get("music") is True, "N5 hear (key earworm) should be offered")
@@ -758,7 +759,8 @@ def main() -> int:
             with urllib.request.urlopen(req, timeout=5) as res:
                 html = res.read().decode("utf-8")
             expect('id="tab-n5"' in html and 'id="tab-n4"' in html, "N5 and N4 tabs missing")
-            expect('id="tab-n5" data-engine="n5" aria-selected="true"' in html, "N5 should be the default selected tab")
+            expect('id="tab-n6" data-engine="n6" aria-selected="true"' in html, "N6 should be the default selected tab")
+            expect('id="tab-n5" data-engine="n5" aria-selected="false"' in html, "N5 should no longer be selected by default")
             expect('id="tab-n4" data-engine="n4" aria-selected="false"' in html, "N4 should no longer be selected by default")
             expect('id="n5-format"' in html and 'data-suite="n5"' in html, "N5 format select / vector button missing")
             st, data = http("POST", f"{base}/api/keygen", {})
@@ -1089,7 +1091,7 @@ def main() -> int:
             expect(any(x.get("id") == "n5" for x in info.get("suites", [])), "n5 suite missing from /api/vectors/info")
             vectors_n5.detail = f"{data.get('passed')}/{data.get('total')} in {data.get('elapsed_ms')} ms"
 
-        check("N5 is the default engine in /api/info, UI tabs and keygen", n5_info_and_ui)
+        check("N5 stays available in /api/info, UI tabs and keygen (N6 is now the default)", n5_info_and_ui)
         check("N5 SN5F text seal/open with matching AD", n5_roundtrip)
         check("N5 0x32 text seal/open; flipped final tag is rejected", n5_0x32_roundtrip)
         check("N5 tamper, AD mismatch, wrong key and bad seeds are rejected", n5_tamper_wrong_key_and_bad_keys)
@@ -1099,6 +1101,256 @@ def main() -> int:
         check("N5 hear rejects missing, short, non-hex and weak seeds", n5_hear_bad_seeds)
         check("Hidden attribute wins over display:flex (N4 format dropdown hidden on N5 tab)", hidden_attribute_css)
         check("Vector runner: N5 block + 0x2E + 0x32 (18/18)", vectors_n5)
+
+        # ------------------------------------------------------------------
+        # N6 v2 (primary, default): text, files, SN6C, SN6P, rejections, hear.
+        # ------------------------------------------------------------------
+        def n6_info_and_ui():
+            st, info = http("GET", f"{base}/api/info")
+            expect(st == 200 and info.get("default_engine") == "n6", f"N6 should be the default engine: {info.get('default_engine')}")
+            n6i = info.get("n6") or {}
+            expect(n6i.get("available") and n6i.get("binary"), f"N6 info missing or octavo-n6 not built: {n6i}")
+            expect(n6i.get("magic") == ["SN6F", "SN6C", "SN6P"], f"N6 magics: {n6i.get('magic')}")
+            expect(n6i.get("music") is True, "N6 hear should be offered")
+            expect("no outside" in n6i.get("note", ""), "N6 note should state it has had no outside cryptanalysis")
+            expect(info["n5"].get("available") and info["n4"].get("available"), "N5 and N4 should stay available alongside N6")
+            expect("n6" in info.get("file", {}), "N6 file note missing from /api/info")
+            with urllib.request.urlopen(urllib.request.Request(f"{base}/", headers={"Accept": "text/html"}), timeout=5) as res:
+                html = res.read().decode("utf-8")
+            expect('id="tab-n6" data-engine="n6" aria-selected="true"' in html, "N6 tab should be selected by default")
+            expect('id="n6-format"' in html and 'id="n6-pass"' in html and 'id="btn-hear-sid"' in html,
+                   "N6 format select, passphrase box or SID hear button missing")
+            expect('fmtRow6.hidden = state.engine !== "n6"' in html, "N6 format row should be shown only for N6")
+            expect("for real secrets use AES-GCM-SIV, age, or libsodium" in html, "banner missing")
+            st, data = http("POST", f"{base}/api/keygen", {})
+            expect(st == 200 and len(bytes.fromhex(data.get("n6_key", ""))) == 32, f"keygen n6_key missing: {data}")
+            expect(set(bytes.fromhex(data["n6_key"])) != {0}, "n6_key was all-zero")
+            expect(len(bytes.fromhex(data["n5_seed"])) == 128 and len(bytes.fromhex(data["n4_seed"])) == 128,
+                   "N5/N4 seeds should still be generated")
+
+        def _flip_last(hexstr):
+            b = bytearray(bytes.fromhex(hexstr))
+            b[-1] ^= 1
+            return b.hex()
+
+        def n6_roundtrip():
+            keys = keygen.cache
+            key = keys["n6_key"]
+            for fmt, magic, overhead in (("sn6f", b"SN6F", 62), ("sn6c", b"SN6C", 53)):
+                st, sealed = http("POST", f"{base}/api/seal", {
+                    "engine": "n6", "key": key, "plaintext": "N6 playground hello", "ad": "from:ohlo", "format": fmt,
+                })
+                expect(st == 200 and sealed.get("ok"), f"n6 {fmt} seal failed: {st} {sealed}")
+                blob = bytes.fromhex(sealed["blob_hex"])
+                expect(blob[:4] == magic, f"N6 {fmt} magic missing: {blob[:8]!r}")
+                expect(sealed["header"]["engine"] == "n6" and sealed["header"]["magic"] == magic.decode(), f"bad header {sealed['header']}")
+                expect(sealed["header"]["overhead"] == overhead, f"{fmt} overhead should be {overhead}: {sealed['header']}")
+                expect(len(blob) == len("N6 playground hello") + overhead, f"unexpected {fmt} length {len(blob)}")
+                names = [x["name"] for x in sealed["header"]["sections"]]
+                expect(all(n in names for n in ("header", "nonce", "tag", "ciphertext")), f"{fmt} sections: {names}")
+                st, opened = http("POST", f"{base}/api/open", {
+                    "engine": "n6", "key": key, "blob_hex": sealed["blob_hex"], "ad": "from:ohlo",
+                })
+                expect(st == 200 and opened.get("plaintext") == "N6 playground hello", f"n6 {fmt} open failed: {st} {opened}")
+                if fmt == "sn6f":
+                    n6_roundtrip.blob = sealed["blob_hex"]
+                else:
+                    n6_roundtrip.blob_c = sealed["blob_hex"]
+                # Empty message round-trips too.
+                st, e1 = http("POST", f"{base}/api/seal", {"engine": "n6", "key": key, "plaintext": "", "format": fmt})
+                expect(st == 200 and e1.get("ok"), f"n6 {fmt} empty seal failed: {st} {e1}")
+                st, e2 = http("POST", f"{base}/api/open", {"engine": "n6", "key": key, "blob_hex": e1["blob_hex"]})
+                expect(st == 200 and e2.get("plaintext_hex") == "", f"n6 {fmt} empty open failed: {st} {e2}")
+            # Default format (no format field) is SN6F.
+            st, d = http("POST", f"{base}/api/seal", {"engine": "n6", "key": key, "plaintext": "d"})
+            expect(st == 200 and bytes.fromhex(d["blob_hex"])[:4] == b"SN6F", f"N6 default format should be SN6F: {st} {d}")
+            # /api/flip auto-parses an N6 blob.
+            st, fl = http("POST", f"{base}/api/flip", {"blob_hex": n6_roundtrip.blob, "target": "tag"})
+            expect(st == 200 and (fl.get("header") or {}).get("engine") == "n6", f"flip should parse N6 header: {st} {fl}")
+            n6_roundtrip.flipped = fl["blob_hex"]
+
+        def n6_sn6p_roundtrip():
+            for fmt, inner in (("sn6p", "SN6F"), ("sn6p-aead", "SN6C")):
+                st, sealed = http("POST", f"{base}/api/seal", {
+                    "engine": "n6", "passphrase": "correct horse battery", "plaintext": "N6 passphrase hello",
+                    "ad": "from:ohlo", "format": fmt,
+                })
+                expect(st == 200 and sealed.get("ok"), f"n6 {fmt} seal failed: {st} {sealed}")
+                blob = bytes.fromhex(sealed["blob_hex"])
+                expect(blob[:4] == b"SN6P", f"SN6P magic missing: {blob[:8]!r}")
+                expect(sealed["header"]["format"] == "SN6P" and sealed["header"]["inner_format"] == inner,
+                       f"SN6P header wrong: {sealed['header']}")
+                expect(b"correct horse" not in blob, "passphrase must not appear in the blob")
+                expect("correct horse" not in json.dumps(sealed), "passphrase must not be echoed")
+                st, opened = http("POST", f"{base}/api/open", {
+                    "engine": "n6", "passphrase": "correct horse battery", "blob_hex": sealed["blob_hex"], "ad": "from:ohlo",
+                })
+                expect(st == 200 and opened.get("plaintext") == "N6 passphrase hello", f"n6 {fmt} open failed: {st} {opened}")
+                st, bad = http("POST", f"{base}/api/open", {
+                    "engine": "n6", "passphrase": "wrong horse", "blob_hex": sealed["blob_hex"], "ad": "from:ohlo",
+                })
+                expect(st >= 400 and bad.get("ok") is False, f"wrong passphrase should be rejected: {st} {bad}")
+                st, nop = http("POST", f"{base}/api/open", {"engine": "n6", "blob_hex": sealed["blob_hex"], "ad": "from:ohlo"})
+                expect(st >= 400 and "passphrase" in nop.get("error", ""), f"SN6P open without passphrase should ask for one: {st} {nop}")
+                n6_sn6p_roundtrip.blob = sealed["blob_hex"]
+            st, nop = http("POST", f"{base}/api/seal", {"engine": "n6", "plaintext": "x", "format": "sn6p"})
+            expect(st >= 400 and nop.get("ok") is False, f"SN6P seal without passphrase should fail: {st} {nop}")
+
+        def n6_tamper_and_bad_keys():
+            keys = keygen.cache
+            key = keys["n6_key"]
+            for label, blob in (("flipped tag", n6_roundtrip.flipped), ("flipped last byte", _flip_last(n6_roundtrip.blob)),
+                                ("flipped SN6C tag", _flip_last(n6_roundtrip.blob_c))):
+                st, data = http("POST", f"{base}/api/open", {"engine": "n6", "key": key, "blob_hex": blob, "ad": "from:ohlo"})
+                expect(st >= 400 and data.get("ok") is False, f"N6 should reject {label}: {st} {data}")
+                expect("plaintext_hex" not in data, f"N6 must not release plaintext for {label}")
+            st, data = http("POST", f"{base}/api/open", {"engine": "n6", "key": key, "blob_hex": n6_roundtrip.blob, "ad": "from:eve"})
+            expect(st >= 400, f"N6 AD mismatch should be rejected: {st} {data}")
+            other = keys["n5_seed"][:64]
+            st, data = http("POST", f"{base}/api/open", {"engine": "n6", "key": other, "blob_hex": n6_roundtrip.blob, "ad": "from:ohlo"})
+            expect(st >= 400, f"N6 wrong key should be rejected: {st} {data}")
+            for label, payload in (
+                ("missing key", {"engine": "n6", "plaintext": "x"}),
+                ("short key", {"engine": "n6", "key": "11" * 16, "plaintext": "x"}),
+                ("128-byte seed", {"engine": "n6", "key": "11" * 128, "plaintext": "x"}),
+                ("non-hex key", {"engine": "n6", "key": "zz" * 32, "plaintext": "x"}),
+                ("all-zero key", {"engine": "n6", "key": "00" * 32, "plaintext": "x"}),
+                ("bad format", {"engine": "n6", "key": key, "plaintext": "x", "format": "0x99"}),
+            ):
+                st, data = http("POST", f"{base}/api/seal", payload)
+                expect(st >= 400 and data.get("ok") is False, f"N6 seal should reject {label}: {st} {data}")
+
+        def n6_cross_rejection():
+            keys = keygen.cache
+            n6_blob = n6_roundtrip.blob
+            for eng, seed_field in (("n5", "n5_seed"), ("n4", "n4_seed")):
+                for blob in (n6_blob, n6_roundtrip.blob_c, n6_sn6p_roundtrip.blob):
+                    st, data = http("POST", f"{base}/api/open", {"engine": eng, "seed": keys[seed_field], "blob_hex": blob, "ad": "from:ohlo"})
+                    expect(st >= 400 and "N6" in data.get("error", ""), f"{eng} should refuse an N6 blob with a clear error: {st} {data}")
+            st, n5b = http("POST", f"{base}/api/seal", {"engine": "n5", "seed": keys["n5_seed"], "plaintext": "n5"})
+            st4, n4b = http("POST", f"{base}/api/seal", {"engine": "n4", "seed": keys["n4_seed"], "plaintext": "n4"})
+            for label, blob in (("N5", n5b["blob_hex"]), ("N4", n4b["blob_hex"])):
+                st, data = http("POST", f"{base}/api/open", {"engine": "n6", "key": keys["n6_key"], "blob_hex": blob})
+                expect(st >= 400 and label in data.get("error", ""), f"N6 should refuse an {label} blob with a clear error: {st} {data}")
+
+        def file_n6_roundtrip():
+            import base64
+            keys = keygen.cache
+            payload = bytes(range(256)) * 600  # 150 KiB, spans several 64 KiB SN6F chunks
+            b64 = base64.b64encode(payload).decode()
+            for fmt, ext in (("sn6f", ".sn6f"), ("sn6c", ".sn6c")):
+                st, sealed = http("POST", f"{base}/api/file/seal", {
+                    "engine": "n6", "key": keys["n6_key"], "filename": "photo.bin", "data_b64": b64, "ad": "file:n6", "format": fmt,
+                })
+                expect(st == 200 and sealed.get("ok"), f"n6 {fmt} file seal failed: {st} {sealed}")
+                expect(sealed["download_name"] == "photo.bin" + ext, f"download name: {sealed.get('download_name')}")
+                expect(sealed["plaintext_length"] == len(payload), "plaintext length")
+                st, opened = http("POST", f"{base}/api/file/open", {
+                    "engine": "n6", "key": keys["n6_key"], "filename": sealed["download_name"], "data_b64": sealed["blob_b64"], "ad": "file:n6",
+                })
+                expect(st == 200 and base64.b64decode(opened["plaintext_b64"]) == payload, f"n6 {fmt} file open failed: {st}")
+                expect(opened["download_name"] == "photo.bin", f"opened name: {opened.get('download_name')}")
+                if fmt == "sn6f":
+                    file_n6_roundtrip.blob = sealed["blob_b64"]
+                    file_n6_roundtrip.name = sealed["download_name"]
+                st, bad = http("POST", f"{base}/api/file/open", {
+                    "engine": "n6", "key": keys["n6_key"], "filename": sealed["download_name"],
+                    "data_b64": base64.b64encode(bytes.fromhex(_flip_last(base64.b64decode(sealed["blob_b64"]).hex()))).decode(), "ad": "file:n6",
+                })
+                expect(st >= 400 and bad.get("ok") is False, f"tampered N6 {fmt} file should be rejected: {st} {bad}")
+                st, bad = http("POST", f"{base}/api/file/open", {
+                    "engine": "n6", "key": keys["n6_key"], "filename": sealed["download_name"], "data_b64": sealed["blob_b64"], "ad": "file:eve",
+                })
+                expect(st >= 400, f"N6 {fmt} file with wrong AD should be rejected: {st} {bad}")
+            st, sealed = http("POST", f"{base}/api/file/seal", {
+                "engine": "n6", "passphrase": "file pass", "filename": "doc.txt", "data_b64": b64, "ad": "file:n6", "format": "sn6p",
+            })
+            expect(st == 200 and sealed.get("download_name") == "doc.txt.sn6p", f"n6 sn6p file seal failed: {st} {sealed}")
+            st, opened = http("POST", f"{base}/api/file/open", {
+                "engine": "n6", "passphrase": "file pass", "filename": "doc.txt.sn6p", "data_b64": sealed["blob_b64"], "ad": "file:n6",
+            })
+            expect(st == 200 and base64.b64decode(opened["plaintext_b64"]) == payload, f"n6 sn6p file open failed: {st} {opened}")
+            # Cross-engine file opens are refused with clear errors.
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n5", "seed": keys["n5_seed"], "filename": "photo.bin.sn6f", "data_b64": file_n6_roundtrip.blob, "ad": "file:n6",
+            })
+            expect(st >= 400 and "N6" in data.get("error", ""), f"N5 should refuse an N6 file: {st} {data}")
+            st, n5f = http("POST", f"{base}/api/file/seal", {
+                "engine": "n5", "seed": keys["n5_seed"], "filename": "x.bin", "data_b64": b64, "ad": "file:n5",
+            })
+            st, data = http("POST", f"{base}/api/file/open", {
+                "engine": "n6", "key": keys["n6_key"], "filename": "x.bin.n5f", "data_b64": n5f["blob_b64"], "ad": "file:n5",
+            })
+            expect(st >= 400 and "N5" in data.get("error", ""), f"N6 should refuse an N5 file: {st} {data}")
+            # File flip endpoint labels the flipped N6 file.
+            st, fl = http("POST", f"{base}/api/file/flip", {"data_b64": file_n6_roundtrip.blob, "filename": "photo.bin.sn6f", "target": "ciphertext"})
+            expect(st == 200 and str(fl.get("download_name", "")).endswith(".sn6f"), f"file flip on N6: {st} {fl}")
+
+        def n6_hear():
+            import base64
+            import glob
+            import tempfile as _tempfile
+            keys = keygen.cache
+            key = keys["n6_key"]
+
+            def temps():
+                return set(glob.glob("/tmp/octavo_n6_*"))
+
+            before = temps()
+            st, fluid = http("POST", f"{base}/api/hear", {"engine": "n6", "key": key}, timeout=90)
+            expect(st == 200 and fluid.get("ok"), f"N6 hear failed: {st} {fluid}")
+            expect(fluid.get("engine") == "n6" and fluid.get("style") == "fluid", f"N6 hear labels: {fluid.get('engine')} {fluid.get('style')}")
+            wav = base64.b64decode(fluid["wav_b64"])
+            expect(wav[:4] == b"RIFF" and wav[8:12] == b"WAVE", f"N6 fluid hear not a RIFF/WAV: {wav[:16]!r}")
+            expect(len(wav) == 635084 and fluid.get("wav_bytes") == len(wav), f"N6 fluid WAV size {len(wav)}")
+            st, sid = http("POST", f"{base}/api/hear", {"engine": "n6", "key": key, "sid": True}, timeout=90)
+            expect(st == 200 and sid.get("ok") and sid.get("style") == "sid", f"N6 hear --sid failed: {st} {sid.get('error')}")
+            sid_wav = base64.b64decode(sid["wav_b64"])
+            expect(sid_wav[:4] == b"RIFF" and sid_wav[8:12] == b"WAVE", "N6 SID hear not a RIFF/WAV")
+            expect(len(sid_wav) == 2605552 and sid.get("wav_bytes") == len(sid_wav), f"N6 SID WAV size {len(sid_wav)}")
+            expect(key not in json.dumps(fluid) and key not in json.dumps(sid), "N6 hear response must not echo the key")
+            expect("homemade" in fluid.get("warning", ""), "N6 hear should carry the honest warning")
+            # Deterministic per key; a different key gives a different sound.
+            st, again = http("POST", f"{base}/api/hear", {"engine": "n6", "key_hex": key, "style": "sid"}, timeout=90)
+            expect(st == 200 and again.get("wav_b64") == sid["wav_b64"], "N6 hear --sid is not deterministic for one key")
+            st, other = http("POST", f"{base}/api/hear", {"engine": "n6", "key": keys["n5_seed"][:64]}, timeout=90)
+            expect(st == 200 and other.get("wav_b64") != fluid["wav_b64"], "a different N6 key should give different fluid audio")
+            # No key: the CLI's fixed demo key.
+            st, demo = http("POST", f"{base}/api/hear", {"engine": "n6"}, timeout=90)
+            expect(st == 200 and demo.get("demo_key") is True, f"N6 hear without a key should use the demo key: {st} {demo.get('error')}")
+
+            # Byte-identical to the command line.
+            n6_bin = (http("GET", f"{base}/api/info")[1].get("n6") or {}).get("binary")
+            expect(n6_bin and os.path.isfile(n6_bin), f"octavo-n6 binary path missing from /api/info: {n6_bin}")
+            with _tempfile.TemporaryDirectory(prefix="octavo_pgtest_n6hear_") as d:
+                demo_wav = base64.b64decode(demo["wav_b64"])
+                for sid_flag, blob, use_key in ((False, wav, True), (True, sid_wav, True), (False, demo_wav, False)):
+                    out = os.path.join(d, "o.wav")
+                    cmd = [n6_bin, "hear", "--out", out] + (["--sid"] if sid_flag else [])
+                    if use_key:
+                        cmd += ["--key-hex", key]
+                    r = subprocess.run(cmd, capture_output=True, timeout=90)
+                    expect(r.returncode == 0, f"CLI octavo-n6 hear failed: {r.stderr!r}")
+                    with open(out, "rb") as f:
+                        expect(f.read() == blob, f"playground N6 hear (sid={sid_flag}) differs from octavo-n6 hear")
+            leftover = temps() - before
+            expect(not leftover, f"temp dirs left behind after N6 hear: {sorted(leftover)}")
+
+            for label, payload in (
+                ("short key", {"engine": "n6", "key": "11" * 16}),
+                ("non-hex key", {"engine": "n6", "key": "zz" * 32}),
+                ("all-zero key", {"engine": "n6", "key": "00" * 32, "sid": True}),
+            ):
+                st, data = http("POST", f"{base}/api/hear", payload, timeout=90)
+                expect(st >= 400 and data.get("ok") is False, f"N6 hear should reject {label}: {st} {data}")
+
+        check("N6 is the default engine in /api/info, UI tabs and keygen", n6_info_and_ui)
+        check("N6 SN6F and SN6C text seal/open with matching AD", n6_roundtrip)
+        check("N6 SN6P passphrase envelope (SN6F and SN6C inside) round-trips; wrong passphrase rejected", n6_sn6p_roundtrip)
+        check("N6 tamper, AD mismatch, wrong key, bad keys and bad format are rejected", n6_tamper_and_bad_keys)
+        check("N6 and N5/N4 reject each other's blobs with clear errors", n6_cross_rejection)
+        check("N6 SN6F, SN6C and SN6P file round-trips; tamper, AD and cross-engine files rejected", file_n6_roundtrip)
+        check("N6 hear returns fluid audio and hear --sid returns the SID chiptune, matching octavo-n6; temp files deleted", n6_hear)
 
         # Shut the server down via the token if we have it; otherwise terminate.
         if token:

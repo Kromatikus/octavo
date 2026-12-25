@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Octavo playground: a local, 127.0.0.1-only demo of N5 (lead), N4, N2, and vetted AEAD.
+"""Octavo playground: a local, 127.0.0.1-only demo of N6 v2 (primary, default), N5 (legacy), N4, N2, and vetted AEAD.
 
 Octavo is homemade and experimental — for real secrets use AES-GCM-SIV, age, or libsodium.
 
@@ -55,6 +55,11 @@ N4_EXPECTED = "n4/cli/target/release/octavo-n4"
 N5_EXPECTED = "n5/cli/target/release/octavo-n5"
 # n5/tools/verify.sh builds into n5/target; accept that location too.
 N5_ALT_EXPECTED = "n5/target/release/octavo-n5"
+N6_BUILD_CMD = (
+    "export RUSTFLAGS=\"-D warnings\" "
+    "&& cargo build --release --locked --manifest-path n6/Cargo.toml"
+)
+N6_EXPECTED = "n6/target/release/octavo-n6"
 
 
 def _resolve_cli(env_name: str, repo_rel: str, which_name: str, *alts: str) -> Optional[Path]:
@@ -95,12 +100,19 @@ def _cli_help(kind: str) -> str:
             f"{N5_BUILD_CMD}. Expected at {N5_EXPECTED} "
             "(or set OCTAVO_N5_BIN to the binary)."
         )
+    if kind == "n6":
+        return (
+            "The octavo-n6 CLI is not built yet. From the repository root run: "
+            f"{N6_BUILD_CMD}. Expected at {N6_EXPECTED} "
+            "(or set OCTAVO_N6_BIN to the binary)."
+        )
     raise ValueError(f"unknown CLI kind {kind!r}")
 
 
 OCTAVO_BIN = _resolve_cli("OCTAVO_BIN", OCTAVO_EXPECTED, "octavo")
 N4_BIN = _resolve_cli("OCTAVO_N4_BIN", N4_EXPECTED, "octavo-n4")
 N5_BIN = _resolve_cli("OCTAVO_N5_BIN", N5_EXPECTED, "octavo-n5", N5_ALT_EXPECTED)
+N6_BIN = _resolve_cli("OCTAVO_N6_BIN", N6_EXPECTED, "octavo-n6")
 
 # Repo-root images only (fixed allowlist; never serve arbitrary paths).
 REPO_ASSETS = {
@@ -138,6 +150,22 @@ N5_SN5F_HEADER_LEN = 26  # SN5F/ + version + chunk_size + file_nonce
 N5_SEG32_HEADER_LEN = 23  # SN5C/ + 0x32 + size_code + nonce
 N5_TAG_LEN = 32
 N5_SIZE_CODES = (32768, 65536, 131072, 262144)
+# N6 v2 (primary). SN6F chunked stream: SN6F | ver(1) | chunk_size u32le | nonce(16), then
+# chunks flags(1) | ct_len u32le | tag(32) | ct. SN6C single-shot POLYVAL-SIV AEAD:
+# SN6C | ver(1) | nonce(16) | tag(32) | ct. SN6P passphrase envelope: 30-byte header
+# (SN6P | ver | log2_n | r u32le | p u32le | salt(16)) followed by an inner SN6F or SN6C.
+N6_SN6F_MAGIC = b"SN6F"
+N6_SN6C_MAGIC = b"SN6C"
+N6_SN6P_MAGIC = b"SN6P"
+N6_KEY_LEN = 32
+N6_SN6F_HEADER_LEN = 25
+N6_SN6C_HEADER_LEN = 53  # 4 + 1 + nonce(16) + tag(32)
+N6_SN6P_HEADER_LEN = 30
+N6_CHUNK_FRAME_LEN = 37  # flags(1) + ct_len(4) + tag(32)
+N6_TAG_LEN = 32
+N6_MAGICS = (N6_SN6F_MAGIC, N6_SN6C_MAGIC, N6_SN6P_MAGIC)
+N6_PASSPHRASE_ENV = "OCTAVO_N6_PLAYGROUND_PASSPHRASE"
+N6_MAX_PASSPHRASE = 1024
 VETTED_MAGIC = b"VGCM"
 VETTED_NONCE_LEN = 12
 VETTED_TAG_LEN = 16
@@ -299,6 +327,29 @@ def octavo_n5_cli_version() -> str:
 
 
 N5_VERSION = octavo_n5_cli_version()
+
+
+def octavo_n6_cli_version() -> str:
+    if N6_BIN is None or not Path(N6_BIN).is_file():
+        return "missing"
+    try:
+        r = subprocess.run(
+            [str(N6_BIN), "--help"],
+            capture_output=True,
+            timeout=5,
+            text=True,
+        )
+        out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip().splitlines()
+        for line in out:
+            line = line.strip()
+            if line.startswith("octavo-n6"):
+                return line
+        return "octavo-n6"
+    except Exception:
+        return "unknown"
+
+
+N6_VERSION = octavo_n6_cli_version()
 
 
 def _unhex(s: str, *, name: str) -> bytes:
@@ -803,7 +854,138 @@ def parse_n5_blob(blob: bytes) -> dict[str, Any]:
     raise AppError("N5 blob does not start with SN5F/ or SN5C/")
 
 
+def n6_blob_elsewhere_error(where: str) -> None:
+    raise AppError(
+        f"this is an N6 (SN6F, SN6C or SN6P) blob; {where} cannot open it. Open it with "
+        "the N6 tab (octavo-n6). N6 is a separate design and format."
+    )
+
+
+def _n6_sn6f_plain_len(blob: bytes, base: int) -> int:
+    """Sum of chunk ciphertext lengths (plaintext length for an untampered stream)."""
+    pos = base + N6_SN6F_HEADER_LEN
+    total = 0
+    while pos + N6_CHUNK_FRAME_LEN <= len(blob):
+        flags = blob[pos]
+        n = int.from_bytes(blob[pos + 1:pos + 5], "little")
+        total += n
+        pos += N6_CHUNK_FRAME_LEN + n
+        if flags == 0x01:
+            break
+    return total
+
+
+def _n6_inner_sections(blob: bytes, base: int, magic: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Describe an SN6F or SN6C blob that starts at offset base inside blob."""
+    if magic == N6_SN6F_MAGIC:
+        if len(blob) < base + N6_SN6F_HEADER_LEN + N6_CHUNK_FRAME_LEN:
+            raise AppError(
+                f"N6 SN6F stream is too short ({len(blob)} bytes, need at least "
+                f"{base + N6_SN6F_HEADER_LEN + N6_CHUNK_FRAME_LEN})"
+            )
+        version = blob[base + 4]
+        if version != 0x01:
+            raise AppError(f"SN6F version is 0x{version:02X}, expected 0x01")
+        chunk_size = int.from_bytes(blob[base + 5:base + 9], "little")
+        nonce_off = base + 9
+        first = base + N6_SN6F_HEADER_LEN
+        first_len = int.from_bytes(blob[first + 1:first + 5], "little")
+        tag_off = first + 5
+        ct_off = first + N6_CHUNK_FRAME_LEN
+        info = {
+            "format": "SN6F",
+            "magic": "SN6F",
+            "chunk_size": chunk_size,
+            "overhead": len(blob) - base - _n6_sn6f_plain_len(blob, base),
+        }
+        sections = [
+            _section("header", base, blob[base:base + N6_SN6F_HEADER_LEN], text="SN6F v1 + chunk size + nonce"),
+            _section("nonce", nonce_off, blob[nonce_off:nonce_off + 16]),
+            _section("tag", tag_off, blob[tag_off:tag_off + N6_TAG_LEN], text="first chunk tag"),
+            _section("ciphertext", ct_off, blob[ct_off:min(len(blob), ct_off + first_len)], text="first chunk ciphertext"),
+        ]
+        rest_off = ct_off + first_len
+        if rest_off < len(blob):
+            sections.append(_section("rest", rest_off, blob[rest_off:], text="later chunks (each with its own tag)"))
+        return info, sections
+    if magic == N6_SN6C_MAGIC:
+        if len(blob) < base + N6_SN6C_HEADER_LEN:
+            raise AppError(
+                f"N6 SN6C blob is too short ({len(blob)} bytes, need at least {base + N6_SN6C_HEADER_LEN})"
+            )
+        version = blob[base + 4]
+        if version != 0x01:
+            raise AppError(f"SN6C version is 0x{version:02X}, expected 0x01")
+        info = {"format": "SN6C", "magic": "SN6C", "overhead": N6_SN6C_HEADER_LEN}
+        sections = [
+            _section("header", base, blob[base:base + 5], text="SN6C v1"),
+            _section("nonce", base + 5, blob[base + 5:base + 21]),
+            _section("tag", base + 21, blob[base + 21:base + 53]),
+            _section("ciphertext", base + 53, blob[base + 53:]),
+        ]
+        return info, sections
+    raise AppError("N6 envelope does not contain an SN6F or SN6C blob")
+
+
+def parse_n6_blob(blob: bytes) -> dict[str, Any]:
+    if blob.startswith(N5_SN5F_MAGIC) or blob.startswith(N5_AEAD_MAGIC):
+        raise AppError("this is an N5 (SN5F/ or SN5C/) blob; octavo-n6 cannot open it. Open it with the N5 tab (octavo-n5).")
+    if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
+        raise AppError("this is an N4 (SN4F/ or SN4C/) blob; octavo-n6 cannot open it. Open it with the N4 tab (octavo-n4).")
+    if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+        n3_legacy_error()
+    magic = blob[:4]
+    if magic == N6_SN6P_MAGIC:
+        if len(blob) < N6_SN6P_HEADER_LEN + 5:
+            raise AppError(f"N6 SN6P envelope is too short ({len(blob)} bytes)")
+        version = blob[4]
+        if version != 0x01:
+            raise AppError(f"SN6P version is 0x{version:02X}, expected 0x01")
+        log2_n = blob[5]
+        r_cost = int.from_bytes(blob[6:10], "little")
+        p_cost = int.from_bytes(blob[10:14], "little")
+        inner_magic = blob[N6_SN6P_HEADER_LEN:N6_SN6P_HEADER_LEN + 4]
+        info, sections = _n6_inner_sections(blob, N6_SN6P_HEADER_LEN, inner_magic)
+        inner_fmt = info["format"]
+        sections = [
+            _section("header", 0, blob[:N6_SN6P_HEADER_LEN], text=f"SN6P v1 scrypt envelope (log2 N={log2_n}, r={r_cost}, p={p_cost}) + salt"),
+        ] + sections
+        inner_over = int(info.get("overhead") or 0)
+        return {
+            "engine": "n6",
+            "format": "SN6P",
+            "inner_format": inner_fmt,
+            "version": 1,
+            "magic": "SN6P",
+            "scrypt": {"log2_n": log2_n, "r": r_cost, "p": p_cost},
+            "overhead": N6_SN6P_HEADER_LEN + inner_over,
+            "ciphertext_length": max(0, len(blob) - N6_SN6P_HEADER_LEN - inner_over),
+            "total_length": len(blob),
+            "sections": sections,
+            "note": "Passphrase envelope: open it with the same passphrase (octavo-n6 --passphrase).",
+        }
+    if magic in (N6_SN6F_MAGIC, N6_SN6C_MAGIC):
+        info, sections = _n6_inner_sections(blob, 0, magic)
+        overhead = int(info.get("overhead") or 0)
+        out = {
+            "engine": "n6",
+            "format": info["format"],
+            "version": 1,
+            "magic": info["magic"],
+            "overhead": overhead,
+            "ciphertext_length": max(0, len(blob) - overhead),
+            "total_length": len(blob),
+            "sections": sections,
+        }
+        if "chunk_size" in info:
+            out["chunk_size"] = info["chunk_size"]
+        return out
+    raise AppError("N6 blob does not start with SN6F, SN6C or SN6P")
+
+
 def parse_blob_auto(blob: bytes) -> dict[str, Any]:
+    if blob[:4] in N6_MAGICS:
+        return parse_n6_blob(blob)
     if blob.startswith(N5_SN5F_MAGIC) or blob.startswith(N5_AEAD_MAGIC):
         return parse_n5_blob(blob)
     if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
@@ -816,7 +998,7 @@ def parse_blob_auto(blob: bytes) -> dict[str, Any]:
         return parse_siv1_blob(blob)
     if len(blob) >= 4 and blob[1:4] == b"SN2":
         return parse_n2_blob(blob)
-    raise AppError("unrecognised blob (expected SN5F/, SN5C/, SN4F/, SN4C/, SN2, SN3C/, or VGCM)")
+    raise AppError("unrecognised blob (expected SN6F, SN6C, SN6P, SN5F/, SN5C/, SN4F/, SN4C/, SN2, SN3C/, or VGCM)")
 
 
 def envelope(blob: bytes, header: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -1144,6 +1326,8 @@ def n4_open(obj: dict) -> dict[str, Any]:
     blob = _blob_from(obj)
     ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
     seed = _n4_seed_from(obj, action="open")
+    if blob[:4] in N6_MAGICS:
+        n6_blob_elsewhere_error("octavo-n4")
     if blob.startswith(N5_SN5F_MAGIC) or blob.startswith(N5_AEAD_MAGIC):
         n5_blob_in_n4_error()
     if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
@@ -1259,6 +1443,8 @@ def n5_open(obj: dict) -> dict[str, Any]:
     blob = _blob_from(obj)
     ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
     seed = _n5_seed_from(obj, action="open")
+    if blob[:4] in N6_MAGICS:
+        n6_blob_elsewhere_error("octavo-n5")
     if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
         n4_blob_in_n5_error()
     pt = n5_cli_open(seed, blob, ad)
@@ -1276,6 +1462,256 @@ def n5_open(obj: dict) -> dict[str, Any]:
         "plaintext_b64": _b64(pt),
         "header": header,
     }
+
+
+def _n6_need_bin() -> Path:
+    if N6_BIN is None or not Path(N6_BIN).is_file():
+        raise AppError(_cli_help("n6"), 503)
+    return Path(N6_BIN)
+
+
+def _n6_format(obj: dict) -> str:
+    raw = str(obj.get("format") or obj.get("n6_format") or "sn6f").strip().lower()
+    if raw in ("sn6f", "n6f", "stream", "streaming", "default", ""):
+        return "sn6f"
+    if raw in ("sn6c", "n6c", "aead"):
+        return "sn6c"
+    if raw in ("sn6p", "n6p", "passphrase"):
+        return "sn6p"
+    if raw in ("sn6p-aead", "sn6p-sn6c", "sn6p+sn6c"):
+        return "sn6p-aead"
+    raise AppError('N6 format must be "sn6f" (default), "sn6c", "sn6p" (passphrase, SN6F inside) or "sn6p-aead" (passphrase, SN6C inside)')
+
+
+def _n6_key_from(obj: dict, *, action: str) -> bytes:
+    key_raw = obj.get("key_hex") or obj.get("key") or obj.get("seed_hex") or obj.get("seed")
+    if not key_raw:
+        raise AppError(f"N6 {action} needs a 32-byte key (64 hex digits)")
+    return require_key(_unhex(str(key_raw), name="key"), (N6_KEY_LEN,), "N6 key")
+
+
+def _n6_passphrase_from(obj: dict, *, action: str) -> str:
+    val = obj.get("passphrase")
+    if val is None or str(val) == "":
+        raise AppError(f"N6 {action} of an SN6P passphrase envelope needs a passphrase")
+    text = str(val)
+    if len(text.encode("utf-8")) > N6_MAX_PASSPHRASE:
+        raise AppError(f"passphrase is too long (max {N6_MAX_PASSPHRASE} bytes)")
+    if "\x00" in text:
+        raise AppError("passphrase cannot contain a NUL character")
+    return text
+
+
+def _n6_aad_text(ad: bytes) -> Optional[str]:
+    """octavo-n6 takes --aad as a command-line string, so the AAD must be UTF-8 text without NUL."""
+    if not ad:
+        return None
+    if b"\x00" in ad:
+        raise AppError("N6 associated data cannot contain a NUL byte (octavo-n6 takes --aad as text)")
+    try:
+        return ad.decode("utf-8")
+    except UnicodeDecodeError:
+        raise AppError("N6 associated data must be UTF-8 text (octavo-n6 takes --aad as text)") from None
+
+
+def _n6_run(args: list[str], *, passphrase: Optional[str], timeout: int) -> subprocess.CompletedProcess:
+    """Run octavo-n6 without a shell. The passphrase goes through a child-only environment
+    variable (--passphrase-env), never on the command line."""
+    env = None
+    if passphrase is not None:
+        env = dict(os.environ)
+        env[N6_PASSPHRASE_ENV] = passphrase
+    try:
+        return subprocess.run(args, capture_output=True, timeout=timeout, env=env)
+    finally:
+        if env is not None:
+            env.pop(N6_PASSPHRASE_ENV, None)
+
+
+def _n6_err(r: subprocess.CompletedProcess, fallback: str) -> str:
+    err = _cli_err(r)
+    if err.startswith("error:"):
+        err = err[len("error:"):].strip()
+    if err.startswith("octavo-n6:"):
+        err = err[len("octavo-n6:"):].strip()
+    return err or fallback
+
+
+def n6_cli_seal(msg: bytes, ad: bytes, fmt: str, *, key: Optional[bytes], passphrase: Optional[str]) -> bytes:
+    binp = _n6_need_bin()
+    aad = _n6_aad_text(ad)
+    with _temp_workspace("octavo_n6_") as d:
+        in_path = os.path.join(d, "in.bin")
+        out_path = os.path.join(d, "out.bin")
+        _write_0600(in_path, msg)
+        cmd = [str(binp), "enc", "--in", in_path, "--out", out_path]
+        if passphrase is not None:
+            cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
+        else:
+            assert key is not None
+            cmd.extend(["--key-hex", key.hex()])
+        if fmt in ("sn6c", "sn6p-aead"):
+            cmd.extend(["--mode", "aead"])
+        if aad is not None:
+            cmd.extend(["--aad", aad])
+        r = _n6_run(cmd, passphrase=passphrase, timeout=SUBPROCESS_TIMEOUT)
+        if r.returncode != 0:
+            raise AppError(_n6_err(r, "N6 CLI seal failed"))
+        try:
+            with open(out_path, "rb") as f:
+                return f.read()
+        except OSError as e:
+            raise AppError(f"N6 CLI seal produced no output file: {e}", 500) from e
+
+
+def n6_cli_open(blob: bytes, ad: bytes, *, key: Optional[bytes], passphrase: Optional[str]) -> bytes:
+    binp = _n6_need_bin()
+    aad = _n6_aad_text(ad)
+    with _temp_workspace("octavo_n6_") as d:
+        in_path = os.path.join(d, "in.bin")
+        out_path = os.path.join(d, "out.bin")
+        _write_0600(in_path, blob)
+        cmd = [str(binp), "dec", "--in", in_path, "--out", out_path, "--mode", "auto"]
+        if passphrase is not None:
+            cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
+        else:
+            assert key is not None
+            cmd.extend(["--key-hex", key.hex()])
+        if aad is not None:
+            cmd.extend(["--aad", aad])
+        r = _n6_run(cmd, passphrase=passphrase, timeout=SUBPROCESS_TIMEOUT)
+        if r.returncode != 0:
+            raise AppError(_n6_err(r, "N6 CLI open failed"))
+        if not os.path.isfile(out_path):
+            raise AppError("N6 open failed (no output file was published)")
+        with open(out_path, "rb") as f:
+            return f.read()
+
+
+def _n6_check_foreign(blob: bytes) -> None:
+    if blob.startswith(N5_SN5F_MAGIC) or blob.startswith(N5_AEAD_MAGIC):
+        raise AppError("this is an N5 (SN5F/ or SN5C/) blob; octavo-n6 cannot open it. Open it with the N5 tab (octavo-n5).")
+    if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
+        raise AppError("this is an N4 (SN4F/ or SN4C/) blob; octavo-n6 cannot open it. Open it with the N4 tab (octavo-n4).")
+    if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
+        n3_legacy_error()
+
+
+def _n6_credentials(obj: dict, *, action: str, passphrase_mode: bool) -> tuple[Optional[bytes], Optional[str]]:
+    if passphrase_mode:
+        return None, _n6_passphrase_from(obj, action=action)
+    return _n6_key_from(obj, action=action), None
+
+
+def _n6_used(fmt: str) -> str:
+    return {
+        "sn6f": "octavo-n6 SN6F chunked streaming",
+        "sn6c": "octavo-n6 SN6C single-shot POLYVAL-SIV AEAD",
+        "sn6p": "octavo-n6 SN6P passphrase envelope (RFC 7914 scrypt) over SN6F",
+        "sn6p-aead": "octavo-n6 SN6P passphrase envelope (RFC 7914 scrypt) over SN6C",
+    }[fmt]
+
+
+def n6_seal(obj: dict) -> dict[str, Any]:
+    _n6_need_bin()
+    msg = cap_msg(decode_payload(obj, "plaintext"))
+    ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
+    fmt = _n6_format(obj)
+    key, passphrase = _n6_credentials(obj, action="seal", passphrase_mode=fmt.startswith("sn6p"))
+    blob = n6_cli_seal(msg, ad, fmt, key=key, passphrase=passphrase)
+    header = parse_n6_blob(blob)
+    return envelope(blob, header, engine="n6", used=_n6_used(fmt), format=header.get("format"))
+
+
+def n6_open(obj: dict) -> dict[str, Any]:
+    _n6_need_bin()
+    blob = _blob_from(obj)
+    ad = cap_msg(decode_payload(obj, "ad", optional=True), name="ad")
+    _n6_check_foreign(blob)
+    key, passphrase = _n6_credentials(obj, action="open", passphrase_mode=blob[:4] == N6_SN6P_MAGIC)
+    pt = n6_cli_open(blob, ad, key=key, passphrase=passphrase)
+    try:
+        header = parse_n6_blob(blob)
+    except AppError:
+        header = {"total_length": len(blob)}
+    return {
+        "ok": True,
+        "warning": HONEST,
+        "engine": "n6",
+        "used": "octavo-n6",
+        "plaintext": _safe_text(pt),
+        "plaintext_hex": pt.hex(),
+        "plaintext_b64": _b64(pt),
+        "header": header,
+    }
+
+
+def n6_hear(obj: dict) -> dict[str, Any]:
+    """Display-only N6 sound from the key: fluid audio (octavo-n6 hear) or, with
+    "sid": true, the C64 SID chiptune (octavo-n6 hear --sid). With no key the CLI's
+    fixed demo key is used. The sound is not the key.
+
+    octavo-n6 takes the key only as --key-hex, so it is passed on the argument list
+    of this local child process (never written to disk). A passphrase, if given
+    instead, goes through a child-only environment variable.
+    """
+    binp = _n6_need_bin()
+    sid_raw = obj.get("sid", False)
+    if isinstance(sid_raw, str):
+        sid = sid_raw.strip().lower() in ("1", "true", "yes", "sid")
+    else:
+        sid = bool(sid_raw)
+    if str(obj.get("style") or "").strip().lower() == "sid":
+        sid = True
+    key: Optional[bytes] = None
+    passphrase: Optional[str] = None
+    if obj.get("passphrase") not in (None, ""):
+        passphrase = _n6_passphrase_from(obj, action="hear")
+    elif any(obj.get(k) not in (None, "") for k in ("key_hex", "key", "seed_hex", "seed")):
+        key = _n6_key_from(obj, action="hear")
+    with _temp_workspace("octavo_n6_") as d:
+        wav_path = os.path.join(d, "sid.wav" if sid else "fluid.wav")
+        cmd = [str(binp), "hear", "--out", wav_path]
+        if sid:
+            cmd.append("--sid")
+        if passphrase is not None:
+            cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
+        elif key is not None:
+            cmd.extend(["--key-hex", key.hex()])
+        r = _n6_run(cmd, passphrase=passphrase, timeout=HEAR_TIMEOUT)
+        if r.returncode != 0:
+            raise AppError(_n6_err(r, "octavo-n6 hear failed"))
+        try:
+            with open(wav_path, "rb") as f:
+                wav = f.read()
+        except OSError:
+            wav = b""
+        notes = ""
+        for ln in (r.stdout or b"").decode("utf-8", errors="replace").splitlines():
+            ln = ln.strip()
+            if ln.startswith("wrote "):
+                notes = ln
+                break
+    if len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise AppError("octavo-n6 hear did not return a valid WAV file", 500)
+    out: dict[str, Any] = {
+        "ok": True,
+        "warning": HONEST,
+        "engine": "n6",
+        "style": "sid" if sid else "fluid",
+        "wav_b64": _b64(wav),
+        "wav_bytes": len(wav),
+        "content_type": "audio/wav",
+        "demo_key": key is None and passphrase is None,
+        "note": (
+            "Display-only N6 C64 SID chiptune (octavo-n6 hear --sid); the sound is derived from the key material and is not the key."
+            if sid
+            else "Display-only N6 fluid audio (octavo-n6 hear); the sound is derived from the key material and is not the key."
+        ),
+    }
+    if notes:
+        out["cli_output"] = notes
+    return out
 
 
 def vetted_available() -> dict[str, Any]:
@@ -1632,6 +2068,8 @@ def hear_key(obj: dict) -> dict[str, Any]:
             "N3 is no longer in this playground. Hear is offered for N4 (sealed blob) "
             "and N2 (key). Previous N3 remains in git history at commit a1b378a."
         )
+    if engine == "n6":
+        return n6_hear(obj)
     if engine == "n5":
         return n5_hear(obj)
     if engine == "n4":
@@ -1720,9 +2158,10 @@ def api_info() -> dict[str, Any]:
         "warning": HONEST,
         "app": "playground",
         "piece": 2,
-        "default_engine": "n5",
+        "default_engine": "n6",
         "file": {
             "max_bytes": MAX_FILE,
+            "n6": "default SN6F chunked streaming, format=sn6c single-shot POLYVAL-SIV AEAD, or format=sn6p / sn6p-aead passphrase envelope (SN6P, RFC 7914 scrypt), via octavo-n6 (N6 cannot open N5 or N4 files)",
             "n5": "default SN5F v1 over the 0x2E POLYVAL-SIV AEAD, or format=0x32 streaming, via octavo-n5 (N5 cannot open N4 files)",
             "n4": "default SN4F v1 over 0x1C, or format=0x22 streaming, via octavo-n4 (frozen; kept alongside N5)",
             "n2": "v9 rehearsal stream via the octavo CLI (AD supported with --ad-hex)",
@@ -1730,8 +2169,22 @@ def api_info() -> dict[str, Any]:
             "vetted": "AES-256-GCM-SIV file envelope SIV1 || nonce(12) || ciphertext || tag(16)",
         },
         "bind": "127.0.0.1 only",
+        "n6": {
+            "label": "Octavo N6 v2 (default, primary version)",
+            "cli_version": N6_VERSION,
+            "formats": ["SN6F chunked streaming (default)", "SN6C single-shot POLYVAL-SIV AEAD", "SN6P passphrase envelope (RFC 7914 scrypt) over SN6F or SN6C"],
+            "magic": ["SN6F", "SN6C", "SN6P"],
+            "key_bytes": N6_KEY_LEN,
+            "binary": str(N6_BIN) if N6_BIN and Path(N6_BIN).is_file() else None,
+            "available": bool(N6_BIN and Path(N6_BIN).is_file()),
+            "build": N6_BUILD_CMD,
+            "expected": N6_EXPECTED,
+            "music": True,
+            "music_note": "octavo-n6 hear renders ~7.2 s of fluid audio WAV; octavo-n6 hear --sid renders a ~29.5 s C64 SID chiptune WAV. Display-only; the sound is not the key.",
+            "note": "N6 v2 is the primary version. It has had no outside formal cryptanalysis.",
+        },
         "n5": {
-            "label": "Octavo N5 (default, lead version)",
+            "label": "Octavo N5 (legacy, previous lead version)",
             "cli_version": N5_VERSION,
             "formats": ["SN5F v1 (default, chunked 0x2E POLYVAL-SIV)", "0x32 streaming POLYVAL-SIV-STREAM"],
             "magic": ["SN5F/", "SN5C/"],
@@ -1790,10 +2243,18 @@ def api_keygen() -> dict[str, Any]:
     n2_seed = fresh_n2_seed()
     n4_seed = fresh_n4_seed()
     n5_seed = fresh_n5_seed()
+    n6_key = b""
+    for _ in range(8):
+        cand = secrets.token_bytes(N6_KEY_LEN)
+        if not _is_all_zero(cand):
+            n6_key = cand
+            break
     out: dict[str, Any] = {
         "ok": True,
         "warning": HONEST,
         "note": "Keys are ephemeral and were not written to disk. Keep them in memory only.",
+        "n6_key": n6_key.hex(),
+        "n6_key_bytes": len(n6_key),
         "n5_seed": n5_seed.hex(),
         "n5_seed_bytes": len(n5_seed),
         "n4_seed": n4_seed.hex(),
@@ -1867,7 +2328,7 @@ def _download_name(filename: str, ext: str) -> str:
 
 def _opened_name(filename: str) -> str:
     name = filename or "opened.bin"
-    for ext in (".oct", ".n3", ".siv", ".n4f", ".n4s", ".n4", ".n5f", ".n5s"):
+    for ext in (".oct", ".n3", ".siv", ".n4f", ".n4s", ".n4", ".n5f", ".n5s", ".sn6f", ".sn6c", ".sn6p"):
         if name.lower().endswith(ext):
             return name[: -len(ext)] or "opened.bin"
     return name + ".opened"
@@ -1890,6 +2351,13 @@ def file_seal(obj: dict) -> dict[str, Any]:
             "N3 is no longer in this playground and cannot seal files here. "
             "Previous N3 remains in git history at commit a1b378a."
         )
+    elif engine == "n6":
+        fmt = _n6_format(obj)
+        key, passphrase = _n6_credentials(obj, action="file seal", passphrase_mode=fmt.startswith("sn6p"))
+        blob = n6_cli_seal(data, ad, fmt, key=key, passphrase=passphrase)
+        header = parse_n6_blob(blob)
+        download = _download_name(filename, {"sn6f": ".sn6f", "sn6c": ".sn6c", "sn6p": ".sn6p", "sn6p-aead": ".sn6p"}[fmt])
+        used = _n6_used(fmt)
     elif engine == "n5":
         seed = _n5_seed_from(obj, action="file seal")
         fmt = _n5_format(obj)
@@ -1921,7 +2389,7 @@ def file_seal(obj: dict) -> dict[str, Any]:
         download = _download_name(filename, ".siv")
         used = "cryptography AES-256-GCM-SIV (SIV1 file envelope)"
     else:
-        raise AppError('engine must be "n5", "n4", "n2", or "vetted"')
+        raise AppError('engine must be "n6", "n5", "n4", "n2", or "vetted"')
     return {
         "ok": True,
         "warning": HONEST,
@@ -1952,8 +2420,19 @@ def file_open(obj: dict) -> dict[str, Any]:
             "N3 is no longer in this playground and cannot open files here. "
             "Previous N3 remains in git history at commit a1b378a."
         )
+    elif engine == "n6":
+        _n6_check_foreign(blob)
+        key, passphrase = _n6_credentials(obj, action="file open", passphrase_mode=blob[:4] == N6_SN6P_MAGIC)
+        pt = n6_cli_open(blob, ad, key=key, passphrase=passphrase)
+        try:
+            header = parse_n6_blob(blob)
+        except AppError:
+            header = {"total_length": len(blob)}
+        used = "octavo-n6"
     elif engine == "n5":
         seed = _n5_seed_from(obj, action="file open")
+        if blob[:4] in N6_MAGICS:
+            n6_blob_elsewhere_error("octavo-n5")
         if blob.startswith(N4_SN4F_MAGIC) or blob.startswith(N4_AEAD_MAGIC):
             n4_blob_in_n5_error()
         pt = n5_cli_open(seed, blob, ad)
@@ -1964,6 +2443,8 @@ def file_open(obj: dict) -> dict[str, Any]:
         used = "octavo-n5"
     elif engine == "n4":
         seed = _n4_seed_from(obj, action="file open")
+        if blob[:4] in N6_MAGICS:
+            n6_blob_elsewhere_error("octavo-n4")
         if blob.startswith(N5_SN5F_MAGIC) or blob.startswith(N5_AEAD_MAGIC):
             n5_blob_in_n4_error()
         if blob.startswith(N3_HEADER) or blob.startswith(N4_SN3F_MAGIC):
@@ -1994,7 +2475,7 @@ def file_open(obj: dict) -> dict[str, Any]:
         header = parse_siv1_blob(blob)
         used = "cryptography AES-256-GCM-SIV (SIV1 file envelope)"
     else:
-        raise AppError('engine must be "n5", "n4", "n2", or "vetted"')
+        raise AppError('engine must be "n6", "n5", "n4", "n2", or "vetted"')
     return {
         "ok": True,
         "warning": HONEST,
@@ -2016,7 +2497,13 @@ def file_flip(obj: dict) -> dict[str, Any]:
     out = flip_blob(flip_obj)
     out["filename"] = filename
     ext = ".oct"
-    if blob.startswith(N5_SN5F_MAGIC):
+    if blob[:4] == N6_SN6F_MAGIC:
+        ext = ".sn6f"
+    elif blob[:4] == N6_SN6C_MAGIC:
+        ext = ".sn6c"
+    elif blob[:4] == N6_SN6P_MAGIC:
+        ext = ".sn6p"
+    elif blob.startswith(N5_SN5F_MAGIC):
         ext = ".n5f"
     elif blob.startswith(N5_AEAD_MAGIC):
         ext = ".n5s" if len(blob) > 5 and blob[5] == N5_FORMAT_32 else ".n5f"
@@ -2050,6 +2537,8 @@ def api_vectors_run(obj: dict) -> dict[str, Any]:
 
 def dispatch_seal(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "").strip().lower()
+    if engine == "n6":
+        return n6_seal(obj)
     if engine == "n5":
         return n5_seal(obj)
     if engine == "n4":
@@ -2063,11 +2552,13 @@ def dispatch_seal(obj: dict) -> dict[str, Any]:
         )
     if engine == "vetted":
         return vetted_seal(obj)
-    raise AppError('engine must be "n5", "n4", "n2", or "vetted"')
+    raise AppError('engine must be "n6", "n5", "n4", "n2", or "vetted"')
 
 
 def dispatch_open(obj: dict) -> dict[str, Any]:
     engine = (obj.get("engine") or "").strip().lower()
+    if engine == "n6":
+        return n6_open(obj)
     if engine == "n5":
         return n5_open(obj)
     if engine == "n4":
@@ -2081,7 +2572,7 @@ def dispatch_open(obj: dict) -> dict[str, Any]:
         )
     if engine == "vetted":
         return vetted_open(obj)
-    raise AppError('engine must be "n5", "n4", "n2", or "vetted"')
+    raise AppError('engine must be "n6", "n5", "n4", "n2", or "vetted"')
 
 
 # ---------------------------------------------------------------------------

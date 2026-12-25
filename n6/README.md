@@ -47,11 +47,11 @@ ignores `target/`, `*.wav` and `*.log`. No source or test file changed.
 
 ## Build and quick start
 
-Needs [Rust](https://rustup.rs) (the lab used rustc 1.100). From the repository root:
+Needs [Rust](https://rustup.rs) 1.89 or newer, because the AVX-512 intrinsics N6
+uses were stabilised in 1.89 (the lab tested rustc 1.100). Any current stable
+toolchain works on Linux, macOS and Windows. From the repository root:
 
 ```bash
-export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
-export RUSTFLAGS="-D warnings"
 cargo build --release --locked --manifest-path n6/Cargo.toml
 BIN=n6/target/release/octavo-n6
 

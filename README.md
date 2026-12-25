@@ -31,13 +31,13 @@ and seal it again.
 
 ## Quick start (N6 v2, primary)
 
-Needs [Rust](https://rustup.rs) (the lab used rustc 1.100). From the repository root:
+Needs [Rust](https://rustup.rs) 1.89 or newer, because the AVX-512 intrinsics N6
+uses were stabilised in 1.89 (the lab tested rustc 1.100). Any current stable
+toolchain works on Linux, macOS and Windows. From the repository root:
 
 ```bash
-export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
-export RUSTFLAGS="-D warnings"
 cargo build --release --locked --manifest-path n6/Cargo.toml
-BIN=n6/target/release/octavo-n6
+BIN=n6/target/release/octavo-n6   # Windows: n6\target\release\octavo-n6.exe
 KEY=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f   # 32-byte key, 64 hex digits
 
 # SN6F chunked streaming (default); --threads N for parallel streaming
@@ -87,8 +87,6 @@ this shared box is modest. On the same CPU, OpenSSL AES-256-GCM does about
 ### Quick start (N5, `n5-v1.0.1`)
 
 ```bash
-export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
-export RUSTFLAGS="-D warnings"
 cargo build --release --manifest-path n5/cli/Cargo.toml
 BIN=n5/cli/target/release/octavo-n5
 
@@ -110,8 +108,6 @@ output file only after every check passes. See [n5/README.md](n5/README.md),
 ### Quick start (N4)
 
 ```bash
-export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
-export RUSTFLAGS="-D warnings"
 cargo build --release --manifest-path n4/cli/Cargo.toml
 BIN=n4/cli/target/release/octavo-n4
 $BIN keygen -o my.key
@@ -127,9 +123,11 @@ for old scripts; use `octavo-n4`. See [n4/README.md](n4/README.md).
 ## Try it in the playground
 
 A local browser playground under [`playground/`](playground/) lets you try
-N5 (the default tab), the frozen N4, legacy N2 and AES-256-GCM-SIV side by side
-on `127.0.0.1`: text, files, a 1-bit-flip demo and the published test vectors.
-The playground does not cover N6 yet. See [playground/README.md](playground/README.md).
+N6 v2 (the default tab), legacy N5, the frozen N4, legacy N2 and AES-256-GCM-SIV
+side by side on `127.0.0.1`: text, files, a 1-bit-flip demo and the published
+test vectors. The N6 tab seals and opens `SN6F`, `SN6C` and `SN6P`, and plays
+`hear` (fluid audio) and `hear --sid` (C64 SID chiptune).
+See [playground/README.md](playground/README.md).
 
 ## Running the tests
 
@@ -137,7 +135,7 @@ The playground does not cover N6 yet. See [playground/README.md](playground/READ
 n6/verify.sh                          # N6 v2 (primary): x86_64 debug + release tests, cargo doc, ARM64 cross-compile + QEMU tests, CLI smoke checks (-D warnings)
 n5/tools/verify.sh                    # N5: builds (-D warnings), Rust + CLI tests, cli_test.sh, Python KATs, identity
 n4/tools/verify.sh                    # N4: unchanged; builds, tests, KATs, identity, music
-python3 -B playground/test_app.py     # playground (needs the N5, N4 and N2 CLIs built)
+python3 -B playground/test_app.py     # playground (needs the N6, N5, N4 and N2 CLIs built)
 bash archive/n2/run_n2_tests.sh       # legacy N2 (not part of the default verify; ~15 min)
 ```
 
@@ -152,7 +150,7 @@ There is no CI on this repository; please run the tests locally.
 | `n6/` | N6 v2 (primary): crate `octavo-n6` (library + `octavo-n6` CLI), `tests/`, `verify.sh`, `README.md` |
 | `n5/` | N5 (legacy): `rust/` crate (`octavo_n5`), `cli/` (`octavo-n5`), `python/` reference, `vectors/`, `tools/` (verify, vector generator, CP-SAT bound, N4-vs-N5 bench), `SPEC.md` |
 | `n4/` | N4: rust crate, `octavo-n4` CLI, Python reference, SPEC, ATTACKS, SECURITY, design history (`spec/N4_SPEC.md`) |
-| `playground/` | Local playground (N5, N4, legacy N2, AES-GCM-SIV) |
+| `playground/` | Local playground (N6 v2 default, N5, N4, legacy N2, AES-GCM-SIV) |
 | `archive/n2/` | Legacy N2: Python cipher and app API, Rust port and CLI, score vectors, independent checker, N2 analysis, the N2-era README/SPEC/SECURITY/ATTACKS/LINER_NOTES |
 | `SPEC.md`, `SECURITY.md`, `ATTACKS.md` | Short index pages pointing at each version's own docs |
 | `CHANGELOG.md` | Changes by release |

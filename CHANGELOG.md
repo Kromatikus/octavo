@@ -23,10 +23,14 @@ list of every historical revision; the N2 history remains in
   goes to the script's temp directory, and `n6/.gitignore` ignores `target/`,
   `*.wav` and `*.log`. No source or test change.
 - **N5 kept intact as legacy** (`n5/`, tag `n5-v1.0.1`), along with frozen N4 and
-  archived N2. N6 and N5 refuse each other's files; there is no converter. The
-  playground still covers N5, N4, N2 and AES-GCM-SIV, not N6.
+  archived N2. N6 and N5 refuse each other's files; there is no converter.
 - **Docs:** root `README.md` puts N6 v2 first and moves N5 into a Legacy section;
   `SPEC.md`, `SECURITY.md`, `ATTACKS.md` and `CONTRIBUTING.md` index pages mention N6.
+- **Polish (after `n6-v1.0.0`):** the README Quick Start no longer hard-codes the
+  lab's Linux toolchain path and notes that N6 needs Rust 1.89+ (AVX-512
+  intrinsics; tested on 1.100). The `playground/` now supports
+  N6 v2 as its default tab (`SN6F`, `SN6C`, `SN6P` seal/open, `hear` fluid audio
+  and `hear --sid` C64 SID chiptune), with N5, N4, N2 and AES-GCM-SIV unchanged.
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
