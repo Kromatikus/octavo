@@ -41,7 +41,10 @@ fn attack_phase_affine() {
         }
     }
     println!("phase affine violations: {bad}/36");
-    assert_eq!(bad, 0, "phase is affine in idx (CRC32C linearity survives SplitMix)");
+    assert_eq!(
+        bad, 0,
+        "phase is affine in idx (CRC32C linearity survives SplitMix)"
+    );
 }
 
 #[test]
