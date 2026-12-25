@@ -6,6 +6,31 @@ list of every historical revision; the N2 history remains in
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## n6-v1.0.2 — Turbo N6 v2 (wire-compatible speedups, `--key-env` / `--key-file`)
+
+- **100% wire-compatible** with `n6-v1.0.0` and `n6-v1.0.1`: `SN6C`, `SN6F`,
+  `SN6P`, `hear` and `hear --sid` outputs are byte-identical, and files cross-decrypt
+  between the versions.
+- **Faster parallel `SN6F`:** reusable pre-allocated wave buffers and 1 MiB I/O
+  buffers. 8-thread `SN6F` on a 64 MiB payload went from about 800 / 767 MiB/s to
+  **4,144 / 3,909 MiB/s** (enc / dec) on AVX-512, and from about 757 / 761 MiB/s to
+  **2,594 / 2,510 MiB/s** on AVX2+AES-NI.
+- **Faster single-thread AVX-512:** four 1024-bit blocks processed in lockstep on
+  ZMM registers, direct ZMM CTR-XOR, and an 8 KiB L1-tiled fused decrypt + POLYVAL
+  pass. 1-thread `SN6C` on 16 MiB: **1,720 / 1,762 MiB/s** (peak 1,856).
+- **Key hygiene:** `octavo-n6 enc`, `dec` and `hear` accept `--key-env VAR`
+  (64 hex digits in an environment variable) and `--key-file PATH` (raw 32 bytes
+  or 64 hex digits), so a raw key need not appear on the command line. Temporary
+  key buffers are zeroized, and giving more than one key source is an error.
+- **Playground:** `playground/server.py` now passes raw N6 keys to `octavo-n6`
+  through `--key-env OCTAVO_N6_KEY` in the child process environment only, never
+  on the command line, for `enc`, `dec`, `hear` and `hear --sid`.
+  `playground/test_app.py` adds a check for this.
+- **Tests:** 55/55 on x86_64 (debug and release), 49/49 under ARM64 QEMU, including
+  the new `n6/tests/turbo_and_keys.rs`.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## Unreleased — N6 v2 becomes the primary version
 
 - **New: N6 v2** in [`n6/`](n6/), now the primary Octavo version. A new 1024-bit,

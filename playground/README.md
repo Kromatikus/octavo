@@ -58,7 +58,7 @@ N6 uses a 32-byte key (64 hex digits); `POST /api/keygen` returns one as `n6_key
 - Text: `POST /api/seal` and `POST /api/open` with `{"engine": "n6", "key": ..., "format": ...}`.
 - Files: `POST /api/file/seal` and `POST /api/file/open` with the same fields plus `filename` and `data_b64`.
 - `SN6P`: send `"passphrase"` instead of a key. Opening detects `SN6P` from the blob itself. The passphrase is passed to `octavo-n6` through a child-only environment variable (`--passphrase-env`), never on the command line, and is not echoed back.
-- `octavo-n6` accepts the raw key only as `--key-hex`, so the playground passes it on the argument list of the local child process. It is never written to disk.
+- The raw N6 key is passed to `octavo-n6` through a child-only environment variable (`--key-env OCTAVO_N6_KEY`), never on the command line, just like passphrases. It is never written to disk.
 - Associated data for N6 must be UTF-8 text without NUL bytes, because `octavo-n6` takes `--aad` as a command-line string.
 - Hear: `POST /api/hear` with `{"engine": "n6", "key": ...}` returns the ~7.2 s fluid WAV; add `"sid": true` for the ~29.5 s C64 SID chiptune WAV. Both are byte-identical to the CLI output.
 

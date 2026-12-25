@@ -471,6 +471,66 @@ impl N6Key {
         }
     }
 
+    /// Direct CTR keystream XOR from `src` into `dst` starting at block index `start_idx`.
+    /// Byte-identical to generating counter blocks `[tag(32) || "SN6C/CTR"(8) || nonce(16) || 0(64) || idx_le(8)]`
+    /// and encrypting with `encrypt_blocks`.
+    pub(crate) fn ctr_xor_copy(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        tag: &[u8; 32],
+        start_idx: u64,
+        src: &[u8],
+        dst: &mut [u8],
+        backend: Backend,
+    ) {
+        debug_assert_eq!(src.len(), dst.len());
+        if src.is_empty() {
+            return;
+        }
+        match backend.resolve() {
+            #[cfg(target_arch = "x86_64")]
+            Backend::Avx512Orch => unsafe {
+                x86::avx512::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
+            },
+            #[cfg(target_arch = "x86_64")]
+            Backend::Avx2Aesni => unsafe {
+                x86::avx2::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
+            },
+            resolved => {
+                const BATCH: usize = 64;
+                let mut ks = [[0u8; BLOCK_LEN]; BATCH];
+                let mut offset = 0usize;
+                let mut blk_idx = start_idx;
+                while offset < src.len() {
+                    let rem_bytes = src.len() - offset;
+                    let n_blocks = rem_bytes.div_ceil(BLOCK_LEN).min(BATCH);
+                    for (b, block) in ks[..n_blocks].iter_mut().enumerate() {
+                        block.fill(0);
+                        block[0..32].copy_from_slice(tag);
+                        block[32..40].copy_from_slice(b"SN6C/CTR");
+                        block[40..56].copy_from_slice(nonce);
+                        block[120..128]
+                            .copy_from_slice(&blk_idx.wrapping_add(b as u64).to_le_bytes());
+                    }
+                    self.encrypt_blocks(&mut ks[..n_blocks], blk_idx, resolved);
+                    for block in &ks[..n_blocks] {
+                        let take = (src.len() - offset).min(BLOCK_LEN);
+                        let s = &src[offset..offset + take];
+                        let d = &mut dst[offset..offset + take];
+                        for i in 0..take {
+                            d[i] = s[i] ^ block[i];
+                        }
+                        offset += take;
+                    }
+                    blk_idx = blk_idx.wrapping_add(n_blocks as u64);
+                }
+                for b in ks.iter_mut() {
+                    crate::aead::wipe_bytes(b);
+                }
+            }
+        }
+    }
+
     /// Encrypt one block at index `idx` with the best supported backend.
     pub fn encrypt_block(&self, block: &mut [u8; BLOCK_LEN], idx: u64) {
         let mut tmp = [*block];

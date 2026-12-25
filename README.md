@@ -62,6 +62,17 @@ $BIN hear --sid --out sid.wav --key-hex $KEY
 $BIN selftest
 ```
 
+A raw 32-byte key can also come from an environment variable or a file instead of
+the command line, which keeps it out of shell history and process listings:
+`--key-env VAR` reads 64 hex digits from `VAR`, and `--key-file PATH` reads either
+raw 32 bytes or 64 hex digits from `PATH`. Both work with `enc`, `dec` and `hear`.
+
+```bash
+export OCTAVO_N6_KEY=$KEY
+$BIN enc --in file.bin --out file.sn6f --key-env OCTAVO_N6_KEY --aad "label"
+$BIN dec --in file.sn6f --out file.bin --key-file ./octavo.key --aad "label"
+```
+
 `hear` needs `--out PATH.wav`; with no key it uses a fixed demo key. The sound is
 display-only and is not the key. `--out` writes atomically and publishes the
 output only on success. See [n6/README.md](n6/README.md).
@@ -73,14 +84,24 @@ output only on success. See [n6/README.md](n6/README.md).
 | `SN6C` AEAD | ~1,765–1,789 / ~1,779–1,784 MiB/s | ~659–667 / ~663–668 MiB/s |
 | `SN6F` stream, 1 thread | ~1,475–1,518 / ~1,143–1,167 MiB/s | ~614–623 / ~548–558 MiB/s |
 
-| `SN6F` stream, 64 MiB payload, AVX-512 | enc | dec |
-|---|---|---|
-| 1 thread | ~690–760 MiB/s | ~625–657 MiB/s |
-| 8 threads | ~815–866 MiB/s | ~802–818 MiB/s |
+Turbo N6 v2 (`n6-v1.0.2`) keeps every wire byte the same as `n6-v1.0.0` and
+`n6-v1.0.1`, and speeds up the implementation:
 
-Large payloads are slower because they leave the cache, and parallel scaling on
-this shared box is modest. On the same CPU, OpenSSL AES-256-GCM does about
-10.3 GiB/s and ChaCha20-Poly1305 about 3.4 GiB/s (single core).
+| Workload | Backend | `n6-v1.0.1` enc / dec | `n6-v1.0.2` enc / dec |
+|---|---|---|---|
+| `SN6F` stream, 64 MiB, 8 threads | AVX-512 | ~800 / ~767 MiB/s | **4,144 / 3,909 MiB/s** |
+| `SN6F` stream, 64 MiB, 8 threads | AVX2+AES-NI | ~757 / ~761 MiB/s | **2,594 / 2,510 MiB/s** |
+| `SN6F` stream, 16 MiB, 1 thread | AVX-512 | ~1,426 / ~1,112 MiB/s | **1,528 / 1,655 MiB/s** |
+| `SN6C` AEAD, 16 MiB, 1 thread | AVX-512 | ~1,593 / ~1,598 MiB/s | **1,720 / 1,762 MiB/s** (peak 1,856) |
+| `SN6C` AEAD, 64 MiB, 1 thread | AVX-512 | ~651 / ~672 MiB/s | **824 / 956 MiB/s** |
+
+The 8-thread `SN6F` gain (about 5.2x on AVX-512) comes from reusable
+pre-allocated wave buffers and 1 MiB I/O buffers. The single-thread gains come
+from processing four 1024-bit blocks in lockstep on AVX-512 ZMM registers and
+from an 8 KiB L1-tiled fused decrypt + POLYVAL pass. Large payloads are slower
+than 1 MiB because they leave the cache. On the same CPU, OpenSSL AES-256-GCM
+does about 9.6 GiB/s and ChaCha20-Poly1305 about 3.5 GiB/s (single core,
+16 KiB buffers).
 
 ## Legacy
 

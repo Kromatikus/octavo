@@ -165,6 +165,7 @@ N6_CHUNK_FRAME_LEN = 37  # flags(1) + ct_len(4) + tag(32)
 N6_TAG_LEN = 32
 N6_MAGICS = (N6_SN6F_MAGIC, N6_SN6C_MAGIC, N6_SN6P_MAGIC)
 N6_PASSPHRASE_ENV = "OCTAVO_N6_PLAYGROUND_PASSPHRASE"
+N6_KEY_ENV = "OCTAVO_N6_KEY"
 N6_MAX_PASSPHRASE = 1024
 VETTED_MAGIC = b"VGCM"
 VETTED_NONCE_LEN = 12
@@ -1514,18 +1515,27 @@ def _n6_aad_text(ad: bytes) -> Optional[str]:
         raise AppError("N6 associated data must be UTF-8 text (octavo-n6 takes --aad as text)") from None
 
 
-def _n6_run(args: list[str], *, passphrase: Optional[str], timeout: int) -> subprocess.CompletedProcess:
-    """Run octavo-n6 without a shell. The passphrase goes through a child-only environment
-    variable (--passphrase-env), never on the command line."""
+def _n6_run(
+    args: list[str], *, passphrase: Optional[str], timeout: int, key: Optional[bytes] = None
+) -> subprocess.CompletedProcess:
+    """Run octavo-n6 without a shell. The raw key (--key-env) and the passphrase
+    (--passphrase-env) go through child-only environment variables, never on the command line."""
     env = None
-    if passphrase is not None:
+    if passphrase is not None or key is not None:
         env = dict(os.environ)
-        env[N6_PASSPHRASE_ENV] = passphrase
+        # Never let a stray inherited value stand in for the request's own credential.
+        env.pop(N6_KEY_ENV, None)
+        env.pop(N6_PASSPHRASE_ENV, None)
+        if passphrase is not None:
+            env[N6_PASSPHRASE_ENV] = passphrase
+        if key is not None:
+            env[N6_KEY_ENV] = key.hex()
     try:
         return subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     finally:
         if env is not None:
             env.pop(N6_PASSPHRASE_ENV, None)
+            env.pop(N6_KEY_ENV, None)
 
 
 def _n6_err(r: subprocess.CompletedProcess, fallback: str) -> str:
@@ -1549,12 +1559,12 @@ def n6_cli_seal(msg: bytes, ad: bytes, fmt: str, *, key: Optional[bytes], passph
             cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
         else:
             assert key is not None
-            cmd.extend(["--key-hex", key.hex()])
+            cmd.extend(["--key-env", N6_KEY_ENV])
         if fmt in ("sn6c", "sn6p-aead"):
             cmd.extend(["--mode", "aead"])
         if aad is not None:
             cmd.extend(["--aad", aad])
-        r = _n6_run(cmd, passphrase=passphrase, timeout=SUBPROCESS_TIMEOUT)
+        r = _n6_run(cmd, passphrase=passphrase, key=key if passphrase is None else None, timeout=SUBPROCESS_TIMEOUT)
         if r.returncode != 0:
             raise AppError(_n6_err(r, "N6 CLI seal failed"))
         try:
@@ -1576,10 +1586,10 @@ def n6_cli_open(blob: bytes, ad: bytes, *, key: Optional[bytes], passphrase: Opt
             cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
         else:
             assert key is not None
-            cmd.extend(["--key-hex", key.hex()])
+            cmd.extend(["--key-env", N6_KEY_ENV])
         if aad is not None:
             cmd.extend(["--aad", aad])
-        r = _n6_run(cmd, passphrase=passphrase, timeout=SUBPROCESS_TIMEOUT)
+        r = _n6_run(cmd, passphrase=passphrase, key=key if passphrase is None else None, timeout=SUBPROCESS_TIMEOUT)
         if r.returncode != 0:
             raise AppError(_n6_err(r, "N6 CLI open failed"))
         if not os.path.isfile(out_path):
@@ -1651,9 +1661,9 @@ def n6_hear(obj: dict) -> dict[str, Any]:
     "sid": true, the C64 SID chiptune (octavo-n6 hear --sid). With no key the CLI's
     fixed demo key is used. The sound is not the key.
 
-    octavo-n6 takes the key only as --key-hex, so it is passed on the argument list
-    of this local child process (never written to disk). A passphrase, if given
-    instead, goes through a child-only environment variable.
+    The raw key is passed to octavo-n6 through a child-only environment variable
+    (--key-env), never on the command line and never written to disk. A passphrase,
+    if given instead, goes through a child-only environment variable too.
     """
     binp = _n6_need_bin()
     sid_raw = obj.get("sid", False)
@@ -1677,8 +1687,8 @@ def n6_hear(obj: dict) -> dict[str, Any]:
         if passphrase is not None:
             cmd.extend(["--passphrase-env", N6_PASSPHRASE_ENV])
         elif key is not None:
-            cmd.extend(["--key-hex", key.hex()])
-        r = _n6_run(cmd, passphrase=passphrase, timeout=HEAR_TIMEOUT)
+            cmd.extend(["--key-env", N6_KEY_ENV])
+        r = _n6_run(cmd, passphrase=passphrase, key=key, timeout=HEAR_TIMEOUT)
         if r.returncode != 0:
             raise AppError(_n6_err(r, "octavo-n6 hear failed"))
         try:

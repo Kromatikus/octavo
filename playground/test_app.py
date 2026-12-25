@@ -1350,7 +1350,77 @@ def main() -> int:
         check("N6 tamper, AD mismatch, wrong key, bad keys and bad format are rejected", n6_tamper_and_bad_keys)
         check("N6 and N5/N4 reject each other's blobs with clear errors", n6_cross_rejection)
         check("N6 SN6F, SN6C and SN6P file round-trips; tamper, AD and cross-engine files rejected", file_n6_roundtrip)
+        def n6_key_env():
+            """Raw N6 keys reach octavo-n6 only through the child env (--key-env OCTAVO_N6_KEY), never argv."""
+            import base64
+            import importlib.util
+            import tempfile as _tempfile
+            from unittest import mock
+
+            keys = keygen.cache
+            key = keys["n6_key"]
+            src = (HERE / "server.py").read_text(encoding="utf-8")
+            expect('"--key-hex"' not in src, "playground/server.py still passes an N6 key with --key-hex")
+            expect('N6_KEY_ENV = "OCTAVO_N6_KEY"' in src, "playground/server.py should name the key env var OCTAVO_N6_KEY")
+
+            spec = importlib.util.spec_from_file_location("octavo_playground_server_keyenv", HERE / "server.py")
+            srv = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(srv)
+            calls = []
+            real_run = srv.subprocess.run
+
+            def spy(args, *a, **kw):
+                env = kw.get("env")
+                calls.append((list(args), None if env is None else dict(env)))
+                return real_run(args, *a, **kw)
+
+            kb = bytes.fromhex(key)
+            with mock.patch.object(srv.subprocess, "run", spy):
+                for fmt in ("sn6f", "sn6c"):
+                    blob = srv.n6_cli_seal(b"key-env check", b"ad", fmt, key=kb, passphrase=None)
+                    pt = srv.n6_cli_open(blob, b"ad", key=kb, passphrase=None)
+                    expect(pt == b"key-env check", f"N6 {fmt} --key-env round trip failed")
+                fluid = srv.n6_hear({"key": key})
+                sid = srv.n6_hear({"key": key, "sid": True})
+                # Passphrase path unchanged: still --passphrase-env, no key env.
+                pb = srv.n6_cli_seal(b"pp", b"", "sn6p", key=None, passphrase="correct horse")
+                expect(srv.n6_cli_open(pb, b"", key=None, passphrase="correct horse") == b"pp", "SN6P round trip failed")
+            expect(len(calls) == 8, f"expected 8 octavo-n6 calls, saw {len(calls)}")
+            for args, env in calls[:6]:
+                joined = " ".join(str(x) for x in args)
+                expect(key not in joined and key.upper() not in joined, f"raw N6 key leaked onto argv: {args}")
+                expect("--key-hex" not in args, f"--key-hex used: {args}")
+                expect("--key-env" in args and args[args.index("--key-env") + 1] == "OCTAVO_N6_KEY", f"--key-env OCTAVO_N6_KEY missing: {args}")
+                expect(env is not None and env.get("OCTAVO_N6_KEY") == key, f"child env missing OCTAVO_N6_KEY for {args}")
+            for pp_args, pp_env in calls[6:]:
+                expect("--passphrase-env" in pp_args and "--key-env" not in pp_args, f"SN6P should use --passphrase-env only: {pp_args}")
+                expect(pp_env is not None and "OCTAVO_N6_KEY" not in pp_env, "SN6P child env should not carry a raw key")
+            # The playground blobs and WAVs open/match with the CLI using --key-env.
+            n6_bin = (http("GET", f"{base}/api/info")[1].get("n6") or {}).get("binary")
+            expect(n6_bin and os.path.isfile(n6_bin), f"octavo-n6 binary path missing from /api/info: {n6_bin}")
+            cenv = dict(os.environ)
+            cenv["OCTAVO_N6_KEY"] = key
+            with _tempfile.TemporaryDirectory(prefix="octavo_pgtest_n6keyenv_") as d:
+                for fmt in ("sn6f", "sn6c"):
+                    blob = srv.n6_cli_seal(b"key-env check", b"ad", fmt, key=kb, passphrase=None)
+                    inp = os.path.join(d, f"in_{fmt}.bin")
+                    with open(inp, "wb") as f:
+                        f.write(blob)
+                    for kargs in (["--key-hex", key], ["--key-env", "OCTAVO_N6_KEY"]):
+                        out = os.path.join(d, f"{fmt}_o.bin")
+                        r = subprocess.run([n6_bin, "dec", "--in", inp, "--out", out] + kargs + ["--aad", "ad"], capture_output=True, env=cenv, timeout=60)
+                        expect(r.returncode == 0, f"CLI dec {fmt} {kargs[0]} failed: {r.stderr!r}")
+                        with open(out, "rb") as f:
+                            expect(f.read() == b"key-env check", f"CLI dec {fmt} {kargs[0]} gave wrong plaintext")
+                for flag, resp in (([], fluid), (["--sid"], sid)):
+                    ref = os.path.join(d, "ref.wav")
+                    r = subprocess.run([n6_bin, "hear"] + flag + ["--out", ref, "--key-env", "OCTAVO_N6_KEY"], capture_output=True, env=cenv, timeout=90)
+                    expect(r.returncode == 0, f"CLI hear --key-env failed: {r.stderr!r}")
+                    with open(ref, "rb") as f:
+                        expect(f.read() == base64.b64decode(resp["wav_b64"]), f"playground N6 hear (sid={bool(flag)}) differs from CLI hear --key-env")
+
         check("N6 hear returns fluid audio and hear --sid returns the SID chiptune, matching octavo-n6; temp files deleted", n6_hear)
+        check("N6 raw keys reach octavo-n6 via --key-env OCTAVO_N6_KEY in the child env only, never on argv", n6_key_env)
 
         # Shut the server down via the token if we have it; otherwise terminate.
         if token:

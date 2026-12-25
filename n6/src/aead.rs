@@ -16,7 +16,7 @@
 //! Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
 use crate::cipher::{Backend, N6Key, BLOCK_LEN, KEY_LEN, NONCE_LEN};
-use crate::polyval::{polyval_parts_with_backend, PolyvalBackend};
+use crate::polyval::{polyval_parts_with_backend, Polyval, PolyvalBackend};
 use crate::sha256::Sha256;
 use core::fmt;
 use core::sync::atomic::{compiler_fence, Ordering};
@@ -27,6 +27,9 @@ pub const DOMAIN: &[u8] = b"OCTAVO-N6-AEAD-V1";
 pub const TAG_LEN: usize = 32;
 pub const HEADER_LEN: usize = 4 + 1 + NONCE_LEN; // 21 bytes
 pub const OVERHEAD: usize = HEADER_LEN + TAG_LEN; // 53 bytes
+
+/// L1-cache-resident tile size for fused CTR decrypt + POLYVAL (64 blocks = 8 KiB).
+const DECRYPT_TILE_BYTES: usize = 64 * BLOCK_LEN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AeadError {
@@ -116,6 +119,23 @@ impl N6Aead {
         out
     }
 
+    fn finalize_tag_from_s(&self, nonce: &[u8; NONCE_LEN], mut s: [u8; 16], backend: Backend) -> [u8; TAG_LEN] {
+        for i in 0..16 {
+            s[i] ^= nonce[i];
+        }
+        let mut t_blk = [[0u8; BLOCK_LEN]; 1];
+        t_blk[0][0..16].copy_from_slice(&s);
+        t_blk[0][16..24].copy_from_slice(b"SN6C/TAG");
+        self.k_tag.encrypt_blocks(&mut t_blk, 0, backend);
+
+        let mut tag = [0u8; TAG_LEN];
+        tag.copy_from_slice(&t_blk[0][0..TAG_LEN]);
+
+        wipe_bytes(&mut s);
+        wipe_bytes(&mut t_blk[0]);
+        tag
+    }
+
     fn compute_tag(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -131,67 +151,26 @@ impl N6Aead {
         len_blk[0..8].copy_from_slice(&aad_bits.to_le_bytes());
         len_blk[8..16].copy_from_slice(&pt_bits.to_le_bytes());
 
-        let mut s = polyval_parts_with_backend(pv_backend, &pv_key, &[aad, plaintext, &len_blk]);
-        for i in 0..16 {
-            s[i] ^= nonce[i];
-        }
-
-        let mut t_blk = [[0u8; BLOCK_LEN]; 1];
-        t_blk[0][0..16].copy_from_slice(&s);
-        t_blk[0][16..24].copy_from_slice(b"SN6C/TAG");
-        self.k_tag.encrypt_blocks(&mut t_blk, 0, backend);
-
-        let mut tag = [0u8; TAG_LEN];
-        tag.copy_from_slice(&t_blk[0][0..TAG_LEN]);
-
+        let s = polyval_parts_with_backend(pv_backend, &pv_key, &[aad, plaintext, &len_blk]);
         wipe_bytes(&mut pv_key);
-        wipe_bytes(&mut s);
-        wipe_bytes(&mut t_blk[0]);
-        tag
+        self.finalize_tag_from_s(nonce, s, backend)
     }
 
-    fn ctr_xor(
+    /// Seal `plaintext` into a caller-supplied `out_ct` slice (must have `out_ct.len() == plaintext.len()`),
+    /// returning the 32-byte detached authentication tag. Performs zero heap allocations.
+    pub fn seal_detached_into(
         &self,
         nonce: &[u8; NONCE_LEN],
-        tag: &[u8; TAG_LEN],
-        data: &mut [u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        out_ct: &mut [u8],
         backend: Backend,
-    ) {
-        const BATCH: usize = 64;
-        let mut ks = [[0u8; BLOCK_LEN]; BATCH];
-        let mut offset = 0usize;
-        let mut blk_idx = 0u64;
-
-        while offset < data.len() {
-            let rem_bytes = data.len() - offset;
-            let n_blocks = ((rem_bytes + BLOCK_LEN - 1) / BLOCK_LEN).min(BATCH);
-
-            for b in 0..n_blocks {
-                let block = &mut ks[b];
-                block.fill(0);
-                block[0..32].copy_from_slice(tag);
-                block[32..40].copy_from_slice(b"SN6C/CTR");
-                block[40..56].copy_from_slice(nonce);
-                block[120..128].copy_from_slice(&blk_idx.wrapping_add(b as u64).to_le_bytes());
-            }
-
-            self.k_enc.encrypt_blocks(&mut ks[..n_blocks], blk_idx, backend);
-
-            for b in 0..n_blocks {
-                let take = (data.len() - offset).min(BLOCK_LEN);
-                let dst = &mut data[offset..offset + take];
-                let src = &ks[b][..take];
-                for i in 0..take {
-                    dst[i] ^= src[i];
-                }
-                offset += take;
-            }
-            blk_idx = blk_idx.wrapping_add(n_blocks as u64);
-        }
-
-        for b in ks.iter_mut() {
-            wipe_bytes(b);
-        }
+        pv_backend: PolyvalBackend,
+    ) -> [u8; TAG_LEN] {
+        assert_eq!(out_ct.len(), plaintext.len(), "out_ct length must equal plaintext length");
+        let tag = self.compute_tag(nonce, aad, plaintext, backend, pv_backend);
+        self.k_enc.ctr_xor_copy(nonce, &tag, 0, plaintext, out_ct, backend);
+        tag
     }
 
     /// Seal `plaintext` into a detached `(tag, ciphertext)` pair using explicit backends.
@@ -203,10 +182,68 @@ impl N6Aead {
         backend: Backend,
         pv_backend: PolyvalBackend,
     ) -> ([u8; TAG_LEN], Vec<u8>) {
-        let tag = self.compute_tag(nonce, aad, plaintext, backend, pv_backend);
-        let mut ct = plaintext.to_vec();
-        self.ctr_xor(nonce, &tag, &mut ct, backend);
+        let mut ct = vec![0u8; plaintext.len()];
+        let tag = self.seal_detached_into(nonce, aad, plaintext, &mut ct, backend, pv_backend);
         (tag, ct)
+    }
+
+    /// Decrypt and authenticate `ciphertext` directly into a caller-supplied `out_pt` slice
+    /// (must have `out_pt.len() == ciphertext.len()`) using an L1-cache-tiled fused CTR + POLYVAL pass.
+    /// Zeroizes `out_pt` if authentication fails. Performs zero heap allocations.
+    pub fn open_detached_into(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        tag: &[u8; TAG_LEN],
+        ciphertext: &[u8],
+        out_pt: &mut [u8],
+        backend: Backend,
+        pv_backend: PolyvalBackend,
+    ) -> Result<(), AeadError> {
+        assert_eq!(out_pt.len(), ciphertext.len(), "out_pt length must equal ciphertext length");
+
+        let mut pv_key = self.derive_polyval_key(nonce, backend);
+        let mut pv = Polyval::new_with_backend(&pv_key, pv_backend);
+        wipe_bytes(&mut pv_key);
+
+        pv.update_padded(aad);
+
+        let mut offset = 0usize;
+        let mut blk_idx = 0u64;
+        while offset < ciphertext.len() {
+            let end = (offset + DECRYPT_TILE_BYTES).min(ciphertext.len());
+            self.k_enc.ctr_xor_copy(
+                nonce,
+                tag,
+                blk_idx,
+                &ciphertext[offset..end],
+                &mut out_pt[offset..end],
+                backend,
+            );
+            // Every non-final tile has length 64 * 128 = 8192 bytes (a multiple of 16),
+            // so update_padded pads only the final partial 16-byte block if any — byte-identical
+            // to polyval_parts_with_backend(pv_backend, &pv_key, &[aad, pt, &len_blk]).
+            pv.update_padded(&out_pt[offset..end]);
+            offset = end;
+            blk_idx = blk_idx.wrapping_add((DECRYPT_TILE_BYTES / BLOCK_LEN) as u64);
+        }
+
+        let mut len_blk = [0u8; 16];
+        let aad_bits = (aad.len() as u64).wrapping_mul(8);
+        let pt_bits = (ciphertext.len() as u64).wrapping_mul(8);
+        len_blk[0..8].copy_from_slice(&aad_bits.to_le_bytes());
+        len_blk[8..16].copy_from_slice(&pt_bits.to_le_bytes());
+        pv.update_block(&len_blk);
+
+        let s = pv.finalize();
+        let expected = self.finalize_tag_from_s(nonce, s, backend);
+
+        if ct_eq(tag, &expected) {
+            Ok(())
+        } else {
+            wipe_bytes(out_pt);
+            Err(AeadError::AuthFailed)
+        }
     }
 
     /// Decrypt and authenticate a detached `(tag, ciphertext)` pair using explicit backends.
@@ -220,15 +257,9 @@ impl N6Aead {
         backend: Backend,
         pv_backend: PolyvalBackend,
     ) -> Result<Vec<u8>, AeadError> {
-        let mut pt = ciphertext.to_vec();
-        self.ctr_xor(nonce, tag, &mut pt, backend);
-        let expected = self.compute_tag(nonce, aad, &pt, backend, pv_backend);
-        if ct_eq(tag, &expected) {
-            Ok(pt)
-        } else {
-            wipe_bytes(&mut pt);
-            Err(AeadError::AuthFailed)
-        }
+        let mut pt = vec![0u8; ciphertext.len()];
+        self.open_detached_into(nonce, aad, tag, ciphertext, &mut pt, backend, pv_backend)?;
+        Ok(pt)
     }
 
     /// Seal `plaintext` into a self-contained `SN6C` wire blob using the best supported backends.
@@ -245,14 +276,19 @@ impl N6Aead {
         backend: Backend,
         pv_backend: PolyvalBackend,
     ) -> Vec<u8> {
-        let tag = self.compute_tag(nonce, aad, plaintext, backend, pv_backend);
-        let mut out = Vec::with_capacity(OVERHEAD + plaintext.len());
-        out.extend_from_slice(MAGIC);
-        out.push(VERSION);
-        out.extend_from_slice(nonce);
-        out.extend_from_slice(&tag);
-        out.extend_from_slice(plaintext);
-        self.ctr_xor(nonce, &tag, &mut out[OVERHEAD..], backend);
+        let mut out = vec![0u8; OVERHEAD + plaintext.len()];
+        let tag = self.seal_detached_into(
+            nonce,
+            aad,
+            plaintext,
+            &mut out[OVERHEAD..],
+            backend,
+            pv_backend,
+        );
+        out[0..4].copy_from_slice(MAGIC);
+        out[4] = VERSION;
+        out[5..21].copy_from_slice(nonce);
+        out[21..53].copy_from_slice(&tag);
         out
     }
 

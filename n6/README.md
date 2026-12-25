@@ -38,7 +38,7 @@ unchanged in this repository.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | crate `octavo-n6` (library `octavo_n6` + CLI `octavo-n6`), no dependencies |
 | `src/` | `cipher.rs` (core), `x86.rs`, `arm.rs`, `aead.rs` (SN6C), `stream.rs` (SN6F), `scrypt.rs` (SN6P), `polyval.rs`, `sha256.rs`, `hear.rs`, `lib.rs`, `main.rs` (CLI) |
-| `tests/` | frozen KATs and tamper tests, adversarial audit tests, audit-fix regressions (RFC 7914 scrypt KATs), phase differential test, v2 reduced-round cryptanalysis checks, v2 upgrade tests (parallel SN6F, `hear --sid`) |
+| `tests/` | frozen KATs and tamper tests, adversarial audit tests, audit-fix regressions (RFC 7914 scrypt KATs), phase differential test, v2 reduced-round cryptanalysis checks, v2 upgrade tests (parallel SN6F, `hear --sid`), turbo and key-source tests (`turbo_and_keys.rs`) |
 | `verify.sh` | full verification (see below) |
 
 This folder differs from the lab copy in two packaging details only: `verify.sh` writes its
@@ -72,7 +72,16 @@ $BIN dec --passphrase "correct horse" --aad "label" < file.sn6p > file.bin
 
 $BIN selftest
 $BIN bench --bytes 1048576            # add --threads N for the parallel SN6F numbers
+
+# Raw key from an environment variable (64 hex digits) or a file (raw 32 bytes or 64 hex digits)
+export OCTAVO_N6_KEY=$KEY
+$BIN enc --in file.bin --out file.sn6f --key-env OCTAVO_N6_KEY --aad "label"
+$BIN dec --in file.sn6f --out file.bin --key-file ./octavo.key --aad "label"
 ```
+
+`--key-env VAR` and `--key-file PATH` keep a raw key off the command line (shell
+history and process listings). They work with `enc`, `dec` and `hear`, and cannot
+be combined with each other, `--key-hex`, `--passphrase` or `--passphrase-env`.
 
 `--out` writes atomically (temp file + rename on success only). `dec` buffers output
 until every check passes unless `--stream-stdout` is given.
@@ -105,8 +114,8 @@ cross-compile with the QEMU test suite and `selftest`, and CLI smoke checks
 (SN6F round trip, parallel vs single-thread byte identity, SN6P+SN6C via
 stdin/stdout, tamper rejection with no output left behind, fluid and SID WAV checks).
 
-On the lab machine (8-core Intel Xeon, AVX-512/VAES): 51/51 tests pass on x86_64
-in debug and in release, and 46/46 under ARM64 QEMU; `cargo doc` is clean; zero warnings.
+On the lab machine (8-core Intel Xeon, AVX-512/VAES): 55/55 tests pass on x86_64
+in debug and in release, and 49/49 under ARM64 QEMU; `cargo doc` is clean; zero warnings.
 
 ## Speed (lab machine, `octavo-n6 bench`, best backends)
 
@@ -126,10 +135,29 @@ in debug and in release, and 46/46 under ARM64 QEMU; `cargo doc` is clean; zero 
 | 4 | ~820 MiB/s | ~780 MiB/s |
 | 8 | ~815–866 MiB/s | ~802–818 MiB/s |
 
-Large payloads run slower than 1 MiB because they leave the cache, and the
-parallel speedup on this 8-core shared box is modest. Numbers vary by a few
-percent between runs. For comparison, on the same CPU OpenSSL AES-256-GCM is
-about 10.3 GiB/s and ChaCha20-Poly1305 about 3.4 GiB/s (16 KiB buffers, single core).
+### Turbo N6 v2 (`n6-v1.0.2`)
+
+`n6-v1.0.2` is an implementation speedup only; every output is byte-identical to
+`n6-v1.0.0` and `n6-v1.0.1`.
+
+| Workload | Backend | `n6-v1.0.1` enc / dec | `n6-v1.0.2` enc / dec |
+|---|---|---|---|
+| `SN6F` stream, 64 MiB, 8 threads | AVX-512 | ~800 / ~767 MiB/s | **4,144 / 3,909 MiB/s** |
+| `SN6F` stream, 64 MiB, 8 threads | AVX2+AES-NI | ~757 / ~761 MiB/s | **2,594 / 2,510 MiB/s** |
+| `SN6F` stream, 16 MiB, 1 thread | AVX-512 | ~1,426 / ~1,112 MiB/s | **1,528 / 1,655 MiB/s** |
+| `SN6C` AEAD, 16 MiB, 1 thread | AVX-512 | ~1,593 / ~1,598 MiB/s | **1,720 / 1,762 MiB/s** (peak 1,856) |
+| `SN6C` AEAD, 64 MiB, 1 thread | AVX-512 | ~651 / ~672 MiB/s | **824 / 956 MiB/s** |
+
+- Parallel `SN6F` reuses pre-allocated wave buffers instead of allocating and
+  copying per wave, and uses 1 MiB I/O buffers.
+- The AVX-512 path processes four 1024-bit blocks in lockstep on ZMM registers
+  and XORs CTR keystream directly from ZMM registers.
+- Decrypt fuses CTR and POLYVAL in 8 KiB L1-cache tiles.
+
+Large payloads run slower than 1 MiB because they leave the cache. Numbers vary
+by a few percent between runs. For comparison, on the same CPU OpenSSL
+AES-256-GCM is about 9.6 GiB/s and ChaCha20-Poly1305 about 3.5 GiB/s (16 KiB
+buffers, single core).
 
 ## Honest verdict
 

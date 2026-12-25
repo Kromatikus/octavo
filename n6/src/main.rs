@@ -21,6 +21,9 @@ use std::time::Instant;
 /// Maximum allowed payload size for `octavo-n6 bench --bytes` (256 MiB).
 const MAX_BENCH_BYTES: usize = 268_435_456;
 
+/// Buffer size for file-backed BufReader/BufWriter (1 MiB).
+const IO_BUF_BYTES: usize = 1024 * 1024;
+
 #[inline(never)]
 fn wipe_bytes(buf: &mut [u8]) {
     for b in buf.iter_mut() {
@@ -70,17 +73,19 @@ fn usage() -> ! {
 Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
 Usage:
-  octavo-n6 enc  [--in PATH] [--out PATH] (--key-hex HEX64 | --passphrase STR | --passphrase-env VAR)
+  octavo-n6 enc  [--in PATH] [--out PATH] (--key-hex HEX64 | --key-env VAR | --key-file PATH | --passphrase STR | --passphrase-env VAR)
                  [--aad STR] [--nonce-hex HEX32] [--mode stream|aead] [--chunk-size BYTES] [--threads N]
-  octavo-n6 dec  [--in PATH] [--out PATH] (--key-hex HEX64 | --passphrase STR | --passphrase-env VAR)
+  octavo-n6 dec  [--in PATH] [--out PATH] (--key-hex HEX64 | --key-env VAR | --key-file PATH | --passphrase STR | --passphrase-env VAR)
                  [--aad STR] [--mode auto|stream|aead] [--stream-stdout] [--threads N]
   octavo-n6 bench [--bytes N] [--threads N]   (--bytes 1..=268435456, default 1048576; --threads 0=auto)
-  octavo-n6 hear --out PATH.wav [--sid] [--key-hex HEX64 | --passphrase STR | --passphrase-env VAR] [--nonce-hex HEX32]
+  octavo-n6 hear --out PATH.wav [--sid] [--key-hex HEX64 | --key-env VAR | --key-file PATH | --passphrase STR | --passphrase-env VAR] [--nonce-hex HEX32]
   octavo-n6 selftest
 
 Notes:
   --passphrase / --passphrase-env wraps output in an SN6P header (RFC 7914 scrypt, random 16-byte salt,
-    N=32768, r=8, p=1) bound into the inner AAD. --key-hex writes raw SN6F/SN6C.
+    N=32768, r=8, p=1) bound into the inner AAD. --key-hex / --key-env / --key-file write raw SN6F/SN6C.
+  --key-env VAR reads a 64-hex-char 32-byte key from environment variable VAR (ASCII whitespace trimmed).
+  --key-file PATH reads a 32-byte key from PATH (either raw 32 bytes or 64 hex chars + optional whitespace).
   --out writes atomically via a temp file in the destination directory and renames only on success
     (--in and --out may safely refer to the same file; pre-existing --out is untouched on error).
   --stream-stdout (dec only): emit authenticated chunks to stdout immediately instead of buffering
@@ -119,25 +124,84 @@ fn decode_hex(s: &str) -> Result<ZeroizingBytes, String> {
     Ok(out)
 }
 
+fn parse_hex_key_32(hx: &str, label: &str) -> Result<ZeroizingKey, String> {
+    let trimmed = hx.trim();
+    let v = decode_hex(trimmed).map_err(|e| format!("{}: {}", label, e))?;
+    if v.0.len() != KEY_LEN {
+        return Err(format!(
+            "{} must be 64 hex chars (32 bytes), got {} bytes",
+            label,
+            v.0.len()
+        ));
+    }
+    let mut k = ZeroizingKey([0u8; KEY_LEN]);
+    k.0.copy_from_slice(&v.0);
+    Ok(k)
+}
+
+fn read_key_file(path: &str) -> Result<ZeroizingKey, String> {
+    let f = File::open(path).map_err(|e| format!("--key-file '{}': {}", path, e))?;
+    // Cap read at 257 bytes so oversized files fail cleanly without allocating large buffers.
+    let mut raw = ZeroizingBytes(Vec::with_capacity(128));
+    let mut limited = f.take(257);
+    limited
+        .read_to_end(&mut raw.0)
+        .map_err(|e| format!("--key-file '{}': {}", path, e))?;
+    if raw.0.len() > 256 {
+        return Err(format!(
+            "--key-file '{}': file too large (expected raw 32 bytes or 64 hex chars)",
+            path
+        ));
+    }
+    if raw.0.len() == KEY_LEN {
+        let mut k = ZeroizingKey([0u8; KEY_LEN]);
+        k.0.copy_from_slice(&raw.0);
+        return Ok(k);
+    }
+    let text = core::str::from_utf8(&raw.0).map_err(|_| {
+        format!(
+            "--key-file '{}': expected raw 32 bytes or 64 hex chars, got {} non-UTF-8 bytes",
+            path,
+            raw.0.len()
+        )
+    })?;
+    parse_hex_key_32(text, &format!("--key-file '{}'", path))
+}
+
 fn resolve_key_source(
     key_hex: Option<&str>,
+    key_env: Option<&str>,
+    key_file: Option<&str>,
     passphrase: Option<&str>,
     passphrase_env: Option<&str>,
 ) -> Result<KeySource, String> {
     let count = usize::from(key_hex.is_some())
+        + usize::from(key_env.is_some())
+        + usize::from(key_file.is_some())
         + usize::from(passphrase.is_some())
         + usize::from(passphrase_env.is_some());
     if count > 1 {
-        return Err("specify only one of --key-hex, --passphrase, or --passphrase-env".to_string());
+        return Err(
+            "specify only one of --key-hex, --key-env, --key-file, --passphrase, or --passphrase-env"
+                .to_string(),
+        );
     }
     if let Some(hx) = key_hex {
-        let v = decode_hex(hx)?;
-        if v.0.len() != KEY_LEN {
-            return Err(format!("--key-hex must be 64 hex chars (32 bytes), got {} bytes", v.0.len()));
-        }
-        let mut k = ZeroizingKey([0u8; KEY_LEN]);
-        k.0.copy_from_slice(&v.0);
-        return Ok(KeySource::RawKey(k));
+        return Ok(KeySource::RawKey(parse_hex_key_32(hx, "--key-hex")?));
+    }
+    if let Some(var) = key_env {
+        let val = env::var(var)
+            .map_err(|_| format!("--key-env: environment variable '{}' is not set", var))?;
+        let raw = ZeroizingBytes(val.into_bytes());
+        let text = core::str::from_utf8(&raw.0)
+            .map_err(|_| format!("--key-env '{}': invalid UTF-8", var))?;
+        return Ok(KeySource::RawKey(parse_hex_key_32(
+            text,
+            &format!("--key-env '{}'", var),
+        )?));
+    }
+    if let Some(path) = key_file {
+        return Ok(KeySource::RawKey(read_key_file(path)?));
     }
     if let Some(pass) = passphrase {
         return Ok(KeySource::Passphrase(ZeroizingBytes(pass.as_bytes().to_vec())));
@@ -146,7 +210,10 @@ fn resolve_key_source(
         let val = env::var(var).map_err(|_| format!("environment variable '{}' is not set", var))?;
         return Ok(KeySource::Passphrase(ZeroizingBytes(val.into_bytes())));
     }
-    Err("missing key: provide --key-hex, --passphrase, or --passphrase-env".to_string())
+    Err(
+        "missing key: provide --key-hex, --key-env, --key-file, --passphrase, or --passphrase-env"
+            .to_string(),
+    )
 }
 
 fn resolve_nonce(nonce_hex: Option<&str>, default_zero: bool) -> Result<ZeroizingNonce, String> {
@@ -196,7 +263,7 @@ impl AtomicOutput {
                     return Ok(Self {
                         tmp_path,
                         dest_path: dest.to_path_buf(),
-                        writer: Some(BufWriter::new(file)),
+                        writer: Some(BufWriter::with_capacity(IO_BUF_BYTES, file)),
                         committed: false,
                     });
                 }
@@ -278,6 +345,8 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
     let mut in_path: Option<String> = None;
     let mut out_path: Option<String> = None;
     let mut key_hex: Option<String> = None;
+    let mut key_env: Option<String> = None;
+    let mut key_file: Option<String> = None;
     let mut passphrase: Option<String> = None;
     let mut passphrase_env: Option<String> = None;
     let mut aad = String::new();
@@ -292,6 +361,8 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
             "--in" => { i += 1; in_path = Some(args.get(i).ok_or("--in needs value")?.clone()); }
             "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
             "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
+            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
+            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
             "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
             "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
             "--aad" => { i += 1; aad = args.get(i).ok_or("--aad needs value")?.clone(); }
@@ -325,6 +396,8 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
 
     let key_src = resolve_key_source(
         key_hex.as_deref(),
+        key_env.as_deref(),
+        key_file.as_deref(),
         passphrase.as_deref(),
         passphrase_env.as_deref(),
     );
@@ -350,7 +423,7 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
     };
 
     let mut reader: Box<dyn Read> = match in_path {
-        Some(ref p) => Box::new(BufReader::new(File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
+        Some(ref p) => Box::new(BufReader::with_capacity(IO_BUF_BYTES, File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
         None => Box::new(BufReader::new(io::stdin())),
     };
 
@@ -410,6 +483,8 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
     let mut in_path: Option<String> = None;
     let mut out_path: Option<String> = None;
     let mut key_hex: Option<String> = None;
+    let mut key_env: Option<String> = None;
+    let mut key_file: Option<String> = None;
     let mut passphrase: Option<String> = None;
     let mut passphrase_env: Option<String> = None;
     let mut aad = String::new();
@@ -423,6 +498,8 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
             "--in" => { i += 1; in_path = Some(args.get(i).ok_or("--in needs value")?.clone()); }
             "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
             "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
+            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
+            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
             "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
             "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
             "--aad" => { i += 1; aad = args.get(i).ok_or("--aad needs value")?.clone(); }
@@ -448,6 +525,8 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
 
     let key_src = resolve_key_source(
         key_hex.as_deref(),
+        key_env.as_deref(),
+        key_file.as_deref(),
         passphrase.as_deref(),
         passphrase_env.as_deref(),
     );
@@ -456,7 +535,7 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
     let key_src = key_src?;
 
     let mut reader: Box<dyn Read> = match in_path {
-        Some(ref p) => Box::new(BufReader::new(File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
+        Some(ref p) => Box::new(BufReader::with_capacity(IO_BUF_BYTES, File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
         None => Box::new(BufReader::new(io::stdin())),
     };
 
@@ -574,6 +653,8 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
 fn cmd_hear(args: &[String]) -> Result<(), String> {
     let mut out_path: Option<String> = None;
     let mut key_hex: Option<String> = None;
+    let mut key_env: Option<String> = None;
+    let mut key_file: Option<String> = None;
     let mut passphrase: Option<String> = None;
     let mut passphrase_env: Option<String> = None;
     let mut nonce_hex: Option<String> = None;
@@ -584,6 +665,8 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
             "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
+            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
+            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
             "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
             "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
             "--nonce-hex" => { i += 1; nonce_hex = Some(args.get(i).ok_or("--nonce-hex needs value")?.clone()); }
@@ -595,11 +678,18 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
     }
 
     let path = out_path.ok_or("hear requires --out PATH.wav")?;
-    let key = if key_hex.is_none() && passphrase.is_none() && passphrase_env.is_none() {
+    let key = if key_hex.is_none()
+        && key_env.is_none()
+        && key_file.is_none()
+        && passphrase.is_none()
+        && passphrase_env.is_none()
+    {
         ZeroizingKey([0x42u8; KEY_LEN])
     } else {
         let src = resolve_key_source(
             key_hex.as_deref(),
+            key_env.as_deref(),
+            key_file.as_deref(),
             passphrase.as_deref(),
             passphrase_env.as_deref(),
         );
