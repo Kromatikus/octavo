@@ -5,6 +5,11 @@ edition = "2021"
 description = "Octavo N6 — 1024-bit Treble/Bass counterpoint + CRC32 fluidity cipher with POLYVAL-SIV AEAD (SN6C), chunked streaming (SN6F), and CLI"
 
 [dependencies]
+# Converter only (n6/src/convert.rs): SN5F v1 -> SN6F migration.
+# Default features keep the N6 crate self-contained; convert is the only
+# module that pulls the N5 crates in.
+octavo-n5 = { path = "../n5/rust" }
+octavo_n5_file = { package = "octavo-n5-cli", path = "../n5/cli" }
 
 [[bin]]
 name = "octavo-n6"

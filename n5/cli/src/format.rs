@@ -65,8 +65,8 @@ pub fn header_bytes(chunk_size: usize, file_nonce: &[u8; FILE_NONCE_LEN]) -> [u8
 /// Parse and validate a header; returns the chunk size.
 pub fn parse_header(h: &[u8; FILE_HEADER_LEN]) -> Result<usize, FileError> {
     if &h[..5] != MAGIC {
-        if crate::stream::is_older_prefix(&h[..5]) {
-            return Err(crate::stream::older_era_error(&h[..5]));
+        if crate::is_older_prefix(&h[..5]) {
+            return Err(crate::older_era_error(&h[..5]));
         }
         return Err(FileError::Format("bad magic (expected \"SN5F/\")".into()));
     }

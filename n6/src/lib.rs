@@ -11,6 +11,7 @@
 
 pub mod aead;
 pub mod cipher;
+pub mod convert;
 pub mod hear;
 pub mod polyval;
 pub mod scrypt;
