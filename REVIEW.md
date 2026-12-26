@@ -12,6 +12,7 @@ Base: `n6-v1.0.2` (`e6b954e`).
 | `c1c9e7f` | Prove reduced-round breaks (see below) |
 | `8491bc1` | SN5F v1 -> SN6F converter (n6/src/convert.rs) |
 | `f52ad00` | CUDA device backend: opt-in `Backend::Cuda`, scalar port of the portable core in `n6/gpu/octavo_n6.cu`, 8,592-byte schedule blob; verified on the 5090 host (CUDA 13.4, `--features cuda`, full suite 64 passed) |
+| `c470094` | Fuzz targets: SN6F seal/open + open_raw + SN6C aead; 55 s each on the 5090 host, 173k/163k/175k runs, no failures |
 
 ## The Windows break (proved)
 
@@ -67,5 +68,5 @@ breaks CRC32C linearity — 20/36 affine violations, earlier diagnostic).
 ## Not done
 
 - Push + PR (needs GitHub auth for Kromatikus).
-- #2 GPU backend (done, `f52ad00`), #4 converter (done, `8491bc1`), #5 `hear --sid` Shorts (already upstream: `render_sid_wav` in `n6/src/hear.rs`, ~29.5 s SID 6581-style render), #6 fuzzing.
+- All 7 items done: #1 break, #2 GPU (`f52ad00`), #3 CI, #4 converter (`8491bc1`), #5 `hear --sid` (already upstream: `render_sid_wav` in `n6/src/hear.rs`, ~29.5 s SID 6581-style render), #6 fuzzing (`c470094`), #7 release workflow (see below).
 - Release assets: `.github/workflows/release.yml` already builds win/linux x86_64 + linux aarch64 with smoke test + SHA256SUMS; needs a tag push to produce assets (push still pending).
