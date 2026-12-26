@@ -51,7 +51,7 @@ pub(crate) mod avx2 {
             }
             *l = [l[1], l[2], l[3], l[0]];
             for v in 0..4 {
-                l[v] = mix_128::<13, 51>(l[v], h[v], load(key.h0[r].as_ptr().add(v * 16)));
+                l[v] = mix_128::<23, 41>(mix_128::<13, 51>(l[v], h[v], load(key.h0[r].as_ptr().add(v * 16))), h[(v + 1) & 3], load(key.h0[r].as_ptr().add(v * 16)));
             }
 
             for v in 0..4 {
@@ -61,7 +61,7 @@ pub(crate) mod avx2 {
             }
             *h = [h[3], h[0], h[1], h[2]];
             for v in 0..4 {
-                h[v] = mix_128::<19, 45>(h[v], l[v], load(key.h1[r].as_ptr().add(v * 16)));
+                h[v] = mix_128::<9, 55>(mix_128::<19, 45>(h[v], l[v], load(key.h1[r].as_ptr().add(v * 16))), l[(v + 1) & 3], load(key.h1[r].as_ptr().add(v * 16)));
             }
         }
     }
@@ -226,7 +226,7 @@ pub(crate) mod avx2 {
 
             for r in (0..NR).rev() {
                 for v in 0..4 {
-                    h[v] = mix_128::<19, 45>(h[v], l[v], load(key.h1[r].as_ptr().add(v * 16)));
+                    h[v] = mix_128::<9, 55>(mix_128::<19, 45>(h[v], l[v], load(key.h1[r].as_ptr().add(v * 16))), l[(v + 1) & 3], load(key.h1[r].as_ptr().add(v * 16)));
                 }
                 h = [h[1], h[2], h[3], h[0]];
                 for v in 0..4 {
@@ -236,7 +236,7 @@ pub(crate) mod avx2 {
                 }
 
                 for v in 0..4 {
-                    l[v] = mix_128::<13, 51>(l[v], h[v], load(key.h0[r].as_ptr().add(v * 16)));
+                    l[v] = mix_128::<23, 41>(mix_128::<13, 51>(l[v], h[v], load(key.h0[r].as_ptr().add(v * 16))), h[(v + 1) & 3], load(key.h0[r].as_ptr().add(v * 16)));
                 }
                 l = [l[3], l[0], l[1], l[2]];
                 for v in 0..4 {
@@ -269,6 +269,15 @@ pub(crate) mod avx512 {
         _mm512_loadu_si512(p as *const __m512i)
     }
 
+
+    /// Fixed permute: dst voice v reads src voice (v+1) mod 4. Used for the
+    /// second tap of the two-tap counterpoint mix.
+    #[inline(always)]
+    unsafe fn voice_rotate(src: __m512i) -> __m512i {
+        static VOICE_ROT: [u8; 64] = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        _mm512_permutexvar_epi8(_mm512_loadu_si512(VOICE_ROT.as_ptr() as *const __m512i), src)
+    }
+
     #[inline(always)]
     unsafe fn round_fwd(lo: &mut __m512i, hi: &mut __m512i, key: &N6Key, r: usize, plo: __m512i, phi: __m512i) {
         let lo_br = _mm512_permutexvar_epi8(ld(key.perm64_lo[r].as_ptr()), _mm512_aesenc_epi128(*lo, _mm512_xor_si512(ld(key.rk_lo[r].as_ptr()), plo)));
@@ -276,14 +285,22 @@ pub(crate) mod avx512 {
         let p0 = _mm512_clmulepi64_epi128(*hi, h0, 0x00);
         let p1 = _mm512_clmulepi64_epi128(*hi, h0, 0x11);
         let h_rot = _mm512_rol_epi64(*hi, 13);
-        *lo = _mm512_xor_si512(lo_br, _mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot));
+        let hi_rot_src = voice_rotate(*hi);
+        let r0 = _mm512_clmulepi64_epi128(hi_rot_src, h0, 0x00);
+        let r1 = _mm512_clmulepi64_epi128(hi_rot_src, h0, 0x11);
+        let h_rot2 = _mm512_rol_epi64(hi_rot_src, 13 ^ 0x5A);
+        *lo = _mm512_xor_si512(lo_br, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot), _mm512_add_epi64(_mm512_xor_si512(r0, r1), h_rot2)));
 
         let hi_br = _mm512_permutexvar_epi8(ld(key.perm64_hi[r].as_ptr()), _mm512_aesenc_epi128(*hi, _mm512_xor_si512(ld(key.rk_hi[r].as_ptr()), phi)));
         let h1 = ld(key.h1[r].as_ptr());
         let q0 = _mm512_clmulepi64_epi128(*lo, h1, 0x00);
         let q1 = _mm512_clmulepi64_epi128(*lo, h1, 0x11);
         let l_rot = _mm512_rol_epi64(*lo, 19);
-        *hi = _mm512_xor_si512(hi_br, _mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot));
+        let lo_rot_src = voice_rotate(*lo);
+        let s0 = _mm512_clmulepi64_epi128(lo_rot_src, h1, 0x00);
+        let s1 = _mm512_clmulepi64_epi128(lo_rot_src, h1, 0x11);
+        let l_rot2 = _mm512_rol_epi64(lo_rot_src, 19 ^ 0x5A);
+        *hi = _mm512_xor_si512(hi_br, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot), _mm512_add_epi64(_mm512_xor_si512(s0, s1), l_rot2)));
     }
 
     /// 4-way lockstep forward round: hoists round keys, VPERMB masks, and harmonic constants
@@ -308,7 +325,11 @@ pub(crate) mod avx512 {
             let p0 = _mm512_clmulepi64_epi128(h[t], h0, 0x00);
             let p1 = _mm512_clmulepi64_epi128(h[t], h0, 0x11);
             let h_rot = _mm512_rol_epi64(h[t], 13);
-            l[t] = _mm512_xor_si512(lo_br, _mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot));
+            let h_rot_src = voice_rotate(h[t]);
+            let r0 = _mm512_clmulepi64_epi128(h_rot_src, h0, 0x00);
+            let r1 = _mm512_clmulepi64_epi128(h_rot_src, h0, 0x11);
+            let h_rot2 = _mm512_rol_epi64(h_rot_src, 13 ^ 0x5A);
+            l[t] = _mm512_xor_si512(lo_br, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot), _mm512_add_epi64(_mm512_xor_si512(r0, r1), h_rot2)));
         }
 
         let rk_h = ld(key.rk_hi[r].as_ptr());
@@ -322,7 +343,11 @@ pub(crate) mod avx512 {
             let q0 = _mm512_clmulepi64_epi128(l[t], h1, 0x00);
             let q1 = _mm512_clmulepi64_epi128(l[t], h1, 0x11);
             let l_rot = _mm512_rol_epi64(l[t], 19);
-            h[t] = _mm512_xor_si512(hi_br, _mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot));
+            let l_rot_src = voice_rotate(l[t]);
+            let s0 = _mm512_clmulepi64_epi128(l_rot_src, h1, 0x00);
+            let s1 = _mm512_clmulepi64_epi128(l_rot_src, h1, 0x11);
+            let l_rot2 = _mm512_rol_epi64(l_rot_src, 19 ^ 0x5A);
+            h[t] = _mm512_xor_si512(hi_br, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot), _mm512_add_epi64(_mm512_xor_si512(s0, s1), l_rot2)));
         }
     }
 
@@ -341,7 +366,11 @@ pub(crate) mod avx512 {
         let q0 = _mm512_clmulepi64_epi128(*lo, h1, 0x00);
         let q1 = _mm512_clmulepi64_epi128(*lo, h1, 0x11);
         let l_rot = _mm512_rol_epi64(*lo, 19);
-        let hi_un = _mm512_xor_si512(*hi, _mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot));
+        let lo_rot_src = voice_rotate(*lo);
+        let s0 = _mm512_clmulepi64_epi128(lo_rot_src, h1, 0x00);
+        let s1 = _mm512_clmulepi64_epi128(lo_rot_src, h1, 0x11);
+        let l_rot2 = _mm512_rol_epi64(lo_rot_src, 19 ^ 0x5A);
+        let hi_un = _mm512_xor_si512(*hi, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot), _mm512_add_epi64(_mm512_xor_si512(s0, s1), l_rot2)));
         let hi_y = _mm512_xor_si512(
             _mm512_permutexvar_epi8(ld(key.perm64_hi_inv[r].as_ptr()), hi_un),
             _mm512_xor_si512(ld(key.rk_hi[r].as_ptr()), phi),
@@ -353,7 +382,11 @@ pub(crate) mod avx512 {
         let p0 = _mm512_clmulepi64_epi128(*hi, h0, 0x00);
         let p1 = _mm512_clmulepi64_epi128(*hi, h0, 0x11);
         let h_rot = _mm512_rol_epi64(*hi, 13);
-        let lo_un = _mm512_xor_si512(*lo, _mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot));
+        let hi_rot_src = voice_rotate(*hi);
+        let r0 = _mm512_clmulepi64_epi128(hi_rot_src, h0, 0x00);
+        let r1 = _mm512_clmulepi64_epi128(hi_rot_src, h0, 0x11);
+        let h_rot2 = _mm512_rol_epi64(hi_rot_src, 13 ^ 0x5A);
+        let lo_un = _mm512_xor_si512(*lo, _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot), _mm512_add_epi64(_mm512_xor_si512(r0, r1), h_rot2)));
         let lo_y = _mm512_xor_si512(
             _mm512_permutexvar_epi8(ld(key.perm64_lo_inv[r].as_ptr()), lo_un),
             _mm512_xor_si512(ld(key.rk_lo[r].as_ptr()), plo),
@@ -379,7 +412,11 @@ pub(crate) mod avx512 {
             let q0 = _mm512_clmulepi64_epi128(l[t], h1, 0x00);
             let q1 = _mm512_clmulepi64_epi128(l[t], h1, 0x11);
             let l_rot = _mm512_rol_epi64(l[t], 19);
-            let hi_un = _mm512_xor_si512(h[t], _mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot));
+            let l_rot_src = voice_rotate(l[t]);
+            let s0 = _mm512_clmulepi64_epi128(l_rot_src, h1, 0x00);
+            let s1 = _mm512_clmulepi64_epi128(l_rot_src, h1, 0x11);
+            let l_rot2 = _mm512_rol_epi64(l_rot_src, 19 ^ 0x5A);
+            let hi_un = _mm512_xor_si512(h[t], _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(q0, q1), l_rot), _mm512_add_epi64(_mm512_xor_si512(s0, s1), l_rot2)));
             let hi_y = _mm512_xor_si512(
                 _mm512_permutexvar_epi8(perm_hi, hi_un),
                 _mm512_xor_si512(rk_hi, phi[t]),
@@ -395,7 +432,11 @@ pub(crate) mod avx512 {
             let p0 = _mm512_clmulepi64_epi128(h[t], h0, 0x00);
             let p1 = _mm512_clmulepi64_epi128(h[t], h0, 0x11);
             let h_rot = _mm512_rol_epi64(h[t], 13);
-            let lo_un = _mm512_xor_si512(l[t], _mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot));
+            let h_rot_src = voice_rotate(h[t]);
+            let r0 = _mm512_clmulepi64_epi128(h_rot_src, h0, 0x00);
+            let r1 = _mm512_clmulepi64_epi128(h_rot_src, h0, 0x11);
+            let h_rot2 = _mm512_rol_epi64(h_rot_src, 13 ^ 0x5A);
+            let lo_un = _mm512_xor_si512(l[t], _mm512_xor_si512(_mm512_add_epi64(_mm512_xor_si512(p0, p1), h_rot), _mm512_add_epi64(_mm512_xor_si512(r0, r1), h_rot2)));
             let lo_y = _mm512_xor_si512(
                 _mm512_permutexvar_epi8(perm_lo, lo_un),
                 _mm512_xor_si512(rk_lo, plo[t]),

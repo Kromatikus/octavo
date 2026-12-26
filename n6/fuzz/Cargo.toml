@@ -1,0 +1,36 @@
+[package]
+name = "octavo-n6-fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+octavo-n6 = { path = ".." }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "seal_open"
+path = "fuzz_targets/seal_open.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "open_raw"
+path = "fuzz_targets/open_raw.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "aead"
+path = "fuzz_targets/aead.rs"
+test = false
+doc = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1

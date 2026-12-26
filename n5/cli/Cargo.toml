@@ -9,7 +9,10 @@ default-run = "octavo-n5"
 
 [lib]
 name = "octavo_n5_file"
-path = "src/lib.rs"
+# Standalone lib: only format.rs (SN5F v1 seal/open). The full octavo-n5
+# crate (lib.rs: fsio, app, ...) is Unix-only; the converter links this
+# instead so it builds on Windows too.
+path = "src/format_lib.rs"
 
 [[bin]]
 name = "octavo-n5"

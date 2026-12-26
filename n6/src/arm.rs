@@ -67,7 +67,7 @@ pub(crate) mod neon {
                 }
                 l = [l[1], l[2], l[3], l[0]];
                 for v in 0..4 {
-                    l[v] = mix_128::<13, 51>(l[v], h[v], ld(key.h0[r].as_ptr().add(v * 16)));
+                    l[v] = mix_128::<23, 41>(mix_128::<13, 51>(l[v], h[v], ld(key.h0[r].as_ptr().add(v * 16))), h[(v + 1) & 3], ld(key.h0[r].as_ptr().add(v * 16)));
                 }
                 for v in 0..4 {
                     let rkh = veorq_u8(ld(key.rk_hi[r].as_ptr().add(v * 16)), phi[v]);
@@ -76,7 +76,7 @@ pub(crate) mod neon {
                 }
                 h = [h[3], h[0], h[1], h[2]];
                 for v in 0..4 {
-                    h[v] = mix_128::<19, 45>(h[v], l[v], ld(key.h1[r].as_ptr().add(v * 16)));
+                    h[v] = mix_128::<9, 55>(mix_128::<19, 45>(h[v], l[v], ld(key.h1[r].as_ptr().add(v * 16))), l[(v + 1) & 3], ld(key.h1[r].as_ptr().add(v * 16)));
                 }
             }
             for v in 0..4 {
@@ -103,7 +103,7 @@ pub(crate) mod neon {
             }
             for r in (0..NR).rev() {
                 for v in 0..4 {
-                    h[v] = mix_128::<19, 45>(h[v], l[v], ld(key.h1[r].as_ptr().add(v * 16)));
+                    h[v] = mix_128::<9, 55>(mix_128::<19, 45>(h[v], l[v], ld(key.h1[r].as_ptr().add(v * 16))), l[(v + 1) & 3], ld(key.h1[r].as_ptr().add(v * 16)));
                 }
                 h = [h[1], h[2], h[3], h[0]];
                 for v in 0..4 {
@@ -113,7 +113,7 @@ pub(crate) mod neon {
                     h[v] = vaesdq_u8(vaesimcq_u8(veorq_u8(vqtbl1q_u8(h[v], ph), rkh)), zero);
                 }
                 for v in 0..4 {
-                    l[v] = mix_128::<13, 51>(l[v], h[v], ld(key.h0[r].as_ptr().add(v * 16)));
+                    l[v] = mix_128::<23, 41>(mix_128::<13, 51>(l[v], h[v], ld(key.h0[r].as_ptr().add(v * 16))), h[(v + 1) & 3], ld(key.h0[r].as_ptr().add(v * 16)));
                 }
                 l = [l[3], l[0], l[1], l[2]];
                 for v in 0..4 {

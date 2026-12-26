@@ -46,16 +46,16 @@ fn frozen_kat_core() {
 
         assert_eq!(
             hex(&sha256(&blk0)),
-            "d36be44d51e30ae93d0ee48257b4e7cde7288a5aaebae6489d8b9845eea45843",
+            "683de5db38153cd02f53f06fc0e3e6163332278e1bf217c8fc1111f3013cd74b",
             "core blk0 SHA-256 mismatch on {:?}", cb
         );
-        assert_eq!(hex(&blk0[..16]), "184febdae6f6b26752c48e44be9e2b12");
+        assert_eq!(hex(&blk0[..16]), "bf141c06e5a4a5e2dbf3e131ad92471f");
         assert_eq!(
             hex(&sha256(&blk42)),
-            "97566c82fa291ef800b34abbc7627b4995130c940503b9d0c6993e61193e7877",
+            "588a87ae722c3edd964d2779154c2ba06e807df82aab115f7496a9807dda6a62",
             "core blk42 SHA-256 mismatch on {:?}", cb
         );
-        assert_eq!(hex(&blk42[..16]), "606a04b3e0246c9f287d0ffd4a5f12d9");
+        assert_eq!(hex(&blk42[..16]), "cd16237b3a1c55daa9581d992f63e21f");
 
         n6.decrypt_blocks(std::slice::from_mut(&mut blk0), 0, cb);
         n6.decrypt_blocks(std::slice::from_mut(&mut blk42), 42, cb);
@@ -105,7 +105,7 @@ fn frozen_kat_aead_sn6c() {
             assert_eq!(c_empty.len(), 53);
             assert_eq!(
                 hex(&c_empty),
-                "534e364301a0a1a2a3a4a5a6a7a8a9aaabacadaeafb7ba81dd35f2e2cedc4f65de218551100b4455210262670bd7b25a7464214311"
+                "534e364301a0a1a2a3a4a5a6a7a8a9aaabacadaeafe14e485dfe039efb15d3c7005c3c4945508961c5c018275ef867d48f2cc06039"
             );
             assert_eq!(aead.open_with_backend(b"", &c_empty, cb, pvb).unwrap(), b"");
 
@@ -114,7 +114,7 @@ fn frozen_kat_aead_sn6c() {
             assert_eq!(c_short.len(), 74);
             assert_eq!(
                 hex(&c_short),
-                "534e364301a0a1a2a3a4a5a6a7a8a9aaabacadaeaf846e514694d15e0c17c6d9890df33048edec5645e7317b3826aa3b1bc6667aa7ae05c40de0ffd4107a17adec002e04b03768dfe374"
+                "534e364301a0a1a2a3a4a5a6a7a8a9aaabacadaeafd8299f024fc04962750e3de30159bf4dd72a25447662f47af0df3c827da1297c104c370cf331f2fe6df45cc003ff494d9a022a14c1"
             );
             assert_eq!(
                 aead.open_with_backend(b"", &c_short, cb, pvb).unwrap(),
@@ -126,11 +126,11 @@ fn frozen_kat_aead_sn6c() {
             assert_eq!(c_multi.len(), 353);
             assert_eq!(
                 hex(&sha256(&c_multi)),
-                "83a433a1932f611830a0567daacd661c89998948b33462fdf087f6c87f4b7244"
+                "b3b54e0e30089b58df23321d415de6ed2d8bb1def6900fa1c9339aaf73857a2f"
             );
             assert_eq!(
                 hex(&c_multi[21..53]),
-                "71ad5e8df91eb191f4f795036b5d539ede32880685b107ef4982a11a6cb4e782"
+                "e1bf71049e21a55bb023f0593824857057f80dfa378e27c68205f08c3b9c0845"
             );
             assert_eq!(
                 aead.open_with_backend(b"header-aad-v1", &c_multi, cb, pvb).unwrap(),
@@ -179,7 +179,7 @@ fn frozen_kat_aead_sn6c_multibatch_10000() {
             assert_eq!(&ct[0..4], b"SN6C");
             assert_eq!(
                 hex(&sha256(&ct)),
-                "0fbb928e9f4f35e6bdd0c3f0c3ab9f171a271983e0169648266bff8843db7c82",
+                "c15d7e5e02d84b414b134b25ad75b2293c452b796536313df91dd97978da609f",
                 "multi-batch SN6C KAT SHA-256 mismatch on {:?}/{:?}",
                 cb,
                 pvb
@@ -217,23 +217,23 @@ fn frozen_kat_stream_sn6f() {
             assert_eq!(s_empty.len(), 62);
             assert_eq!(
                 hex(&s_empty),
-                "534e36460100040000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf01000000001ae84a5dc1235384c7810d59bebe30aef1e5002972f10fda99ec4fded0069eb7"
+                "534e36460100040000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0100000000793285ffcb0b824a43a76e302ce4f4dcc6589db291d2e8bf6b0e6873ddc4ca84"
             );
             assert_eq!(st.open_bytes_with_backend(b"stream-aad", &s_empty, cb, pvb).unwrap(), b"");
 
             let s_single = st.seal_bytes_with_backend(&nonce, b"stream-aad", &pt500, 1024, cb, pvb).unwrap();
             assert_eq!(s_single.len(), 562);
-            assert_eq!(hex(&sha256(&s_single)), "0206270e44d3373d17996fbcaefe3a5a78c33da3056269cf9429ea5d630214cb");
+            assert_eq!(hex(&sha256(&s_single)), "f2ad611b7ae7eee9317012e28f3e0d6a39529dc18f285631416eb9b9f52b9d95");
             assert_eq!(st.open_bytes_with_backend(b"stream-aad", &s_single, cb, pvb).unwrap(), pt500);
 
             let s_exact = st.seal_bytes_with_backend(&nonce, b"stream-aad", &pt2048, 1024, cb, pvb).unwrap();
             assert_eq!(s_exact.len(), 2147);
-            assert_eq!(hex(&sha256(&s_exact)), "43f202a3dac66f7ca8caaf5a0143560633d0beb20d4d28aa3f099a7d4f8fecaa");
+            assert_eq!(hex(&sha256(&s_exact)), "dc956a4a51a234118955b2e500604b1e43f99c3131c960df85eaeb22988d60a8");
             assert_eq!(st.open_bytes_with_backend(b"stream-aad", &s_exact, cb, pvb).unwrap(), pt2048);
 
             let s_multi = st.seal_bytes_with_backend(&nonce, b"stream-aad", &pt2500, 1024, cb, pvb).unwrap();
             assert_eq!(s_multi.len(), 2636);
-            assert_eq!(hex(&sha256(&s_multi)), "1df2d8436241fc3c88c9ec97566b837229017e7000529d63f50a3f98a33e8fcb");
+            assert_eq!(hex(&sha256(&s_multi)), "b515180a5dd28d6757c4fa402c85812939af668ba6736b6b498d23280bbe41dc");
             assert_eq!(st.open_bytes_with_backend(b"stream-aad", &s_multi, cb, pvb).unwrap(), pt2500);
         }
     }

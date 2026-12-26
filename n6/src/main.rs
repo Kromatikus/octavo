@@ -95,9 +95,39 @@ Notes:
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
-    f.read_exact(buf).map_err(|e| format!("read /dev/urandom: {}", e))?;
-    Ok(())
+    #[cfg(windows)]
+    {
+        // BCryptGenRandom: zero-dependency OS CSPRNG on Windows.
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut core::ffi::c_void,
+                pBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let rc = unsafe {
+            BCryptGenRandom(
+                core::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("BCryptGenRandom: status 0x{:08X}", rc as u32));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
+        f.read_exact(buf)
+            .map_err(|e| format!("read /dev/urandom: {}", e))?;
+        Ok(())
+    }
 }
 
 fn random_hex(nbytes: usize) -> Result<String, String> {
@@ -204,10 +234,13 @@ fn resolve_key_source(
         return Ok(KeySource::RawKey(read_key_file(path)?));
     }
     if let Some(pass) = passphrase {
-        return Ok(KeySource::Passphrase(ZeroizingBytes(pass.as_bytes().to_vec())));
+        return Ok(KeySource::Passphrase(ZeroizingBytes(
+            pass.as_bytes().to_vec(),
+        )));
     }
     if let Some(var) = passphrase_env {
-        let val = env::var(var).map_err(|_| format!("environment variable '{}' is not set", var))?;
+        let val =
+            env::var(var).map_err(|_| format!("environment variable '{}' is not set", var))?;
         return Ok(KeySource::Passphrase(ZeroizingBytes(val.into_bytes())));
     }
     Err(
@@ -258,7 +291,11 @@ impl AtomicOutput {
         for _ in 0..16 {
             let suffix = random_hex(16)?;
             let tmp_path = parent.join(format!(".octavo-n6-tmp-{}", suffix));
-            match OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)
+            {
                 Ok(file) => {
                     return Ok(Self {
                         tmp_path,
@@ -275,16 +312,25 @@ impl AtomicOutput {
     }
 
     fn writer_mut(&mut self) -> &mut BufWriter<File> {
-        self.writer.as_mut().expect("AtomicOutput writer already taken")
+        self.writer
+            .as_mut()
+            .expect("AtomicOutput writer already taken")
     }
 
     fn commit(mut self) -> Result<(), String> {
         if let Some(mut w) = self.writer.take() {
-            w.flush().map_err(|e| format!("{}: {}", self.tmp_path.display(), e))?;
+            w.flush()
+                .map_err(|e| format!("{}: {}", self.tmp_path.display(), e))?;
             drop(w);
         }
-        fs::rename(&self.tmp_path, &self.dest_path)
-            .map_err(|e| format!("rename {} -> {}: {}", self.tmp_path.display(), self.dest_path.display(), e))?;
+        fs::rename(&self.tmp_path, &self.dest_path).map_err(|e| {
+            format!(
+                "rename {} -> {}: {}",
+                self.tmp_path.display(),
+                self.dest_path.display(),
+                e
+            )
+        })?;
         self.committed = true;
         Ok(())
     }
@@ -311,8 +357,18 @@ impl TempStageFile {
         for _ in 0..16 {
             let suffix = random_hex(16)?;
             let path = dir.join(format!(".octavo-n6-stage-{}", suffix));
-            match OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
-                Ok(file) => return Ok(Self { path, file: Some(file) }),
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                    })
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(format!("{}: {}", path.display(), e)),
             }
@@ -358,16 +414,46 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--in" => { i += 1; in_path = Some(args.get(i).ok_or("--in needs value")?.clone()); }
-            "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
-            "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
-            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
-            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
-            "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
-            "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
-            "--aad" => { i += 1; aad = args.get(i).ok_or("--aad needs value")?.clone(); }
-            "--nonce-hex" => { i += 1; nonce_hex = Some(args.get(i).ok_or("--nonce-hex needs value")?.clone()); }
-            "--mode" => { i += 1; mode = args.get(i).ok_or("--mode needs value")?.clone(); }
+            "--in" => {
+                i += 1;
+                in_path = Some(args.get(i).ok_or("--in needs value")?.clone());
+            }
+            "--out" => {
+                i += 1;
+                out_path = Some(args.get(i).ok_or("--out needs value")?.clone());
+            }
+            "--key-hex" => {
+                i += 1;
+                key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone());
+            }
+            "--key-env" => {
+                i += 1;
+                key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone());
+            }
+            "--key-file" => {
+                i += 1;
+                key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone());
+            }
+            "--passphrase" => {
+                i += 1;
+                passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone());
+            }
+            "--passphrase-env" => {
+                i += 1;
+                passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone());
+            }
+            "--aad" => {
+                i += 1;
+                aad = args.get(i).ok_or("--aad needs value")?.clone();
+            }
+            "--nonce-hex" => {
+                i += 1;
+                nonce_hex = Some(args.get(i).ok_or("--nonce-hex needs value")?.clone());
+            }
+            "--mode" => {
+                i += 1;
+                mode = args.get(i).ok_or("--mode needs value")?.clone();
+            }
             "--chunk-size" => {
                 i += 1;
                 chunk_size = args
@@ -401,29 +487,39 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
         passphrase.as_deref(),
         passphrase_env.as_deref(),
     );
-    if let Some(ref mut s) = key_hex { wipe_string(s); }
-    if let Some(ref mut s) = passphrase { wipe_string(s); }
+    if let Some(ref mut s) = key_hex {
+        wipe_string(s);
+    }
+    if let Some(ref mut s) = passphrase {
+        wipe_string(s);
+    }
     let key_src = key_src?;
 
     let nonce = resolve_nonce(nonce_hex.as_deref(), false);
-    if let Some(ref mut s) = nonce_hex { wipe_string(s); }
+    if let Some(ref mut s) = nonce_hex {
+        wipe_string(s);
+    }
     let nonce = nonce?;
 
-    let (key, sn6p_prefix, eff_aad): (ZeroizingKey, Option<[u8; SN6P_HEADER_LEN]>, Vec<u8>) = match key_src {
-        KeySource::RawKey(k) => (k, None, aad.as_bytes().to_vec()),
-        KeySource::Passphrase(pass) => {
-            let mut salt = [0u8; SN6P_SALT_LEN];
-            fill_random(&mut salt)?;
-            let hdr = Sn6pHeader::new_default(salt);
-            let hdr_bytes = hdr.encode();
-            let derived = hdr.derive_key(&pass.0).map_err(|e| e.to_string())?;
-            let bound = Sn6pHeader::bind_aad(&hdr_bytes, aad.as_bytes());
-            (ZeroizingKey(derived), Some(hdr_bytes), bound)
-        }
-    };
+    let (key, sn6p_prefix, eff_aad): (ZeroizingKey, Option<[u8; SN6P_HEADER_LEN]>, Vec<u8>) =
+        match key_src {
+            KeySource::RawKey(k) => (k, None, aad.as_bytes().to_vec()),
+            KeySource::Passphrase(pass) => {
+                let mut salt = [0u8; SN6P_SALT_LEN];
+                fill_random(&mut salt)?;
+                let hdr = Sn6pHeader::new_default(salt);
+                let hdr_bytes = hdr.encode();
+                let derived = hdr.derive_key(&pass.0).map_err(|e| e.to_string())?;
+                let bound = Sn6pHeader::bind_aad(&hdr_bytes, aad.as_bytes());
+                (ZeroizingKey(derived), Some(hdr_bytes), bound)
+            }
+        };
 
     let mut reader: Box<dyn Read> = match in_path {
-        Some(ref p) => Box::new(BufReader::with_capacity(IO_BUF_BYTES, File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
+        Some(ref p) => Box::new(BufReader::with_capacity(
+            IO_BUF_BYTES,
+            File::open(p).map_err(|e| format!("{}: {}", p, e))?,
+        )),
         None => Box::new(BufReader::new(io::stdin())),
     };
 
@@ -437,8 +533,15 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
             match mode.as_str() {
                 "stream" => {
                     let st = N6Stream::new(&key.0);
-                    st.encrypt_stream_parallel(&nonce.0, &eff_aad, chunk_size, threads, &mut reader, w)
-                        .map_err(|e| e.to_string())?;
+                    st.encrypt_stream_parallel(
+                        &nonce.0,
+                        &eff_aad,
+                        chunk_size,
+                        threads,
+                        &mut reader,
+                        w,
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
                 "aead" => {
                     let mut pt = ZeroizingBytes(Vec::new());
@@ -461,8 +564,15 @@ fn cmd_enc(args: &[String]) -> Result<(), String> {
         match mode.as_str() {
             "stream" => {
                 let st = N6Stream::new(&key.0);
-                st.encrypt_stream_parallel(&nonce.0, &eff_aad, chunk_size, threads, &mut reader, &mut writer)
-                    .map_err(|e| e.to_string())?;
+                st.encrypt_stream_parallel(
+                    &nonce.0,
+                    &eff_aad,
+                    chunk_size,
+                    threads,
+                    &mut reader,
+                    &mut writer,
+                )
+                .map_err(|e| e.to_string())?;
                 writer.flush().map_err(|e| e.to_string())?;
             }
             "aead" => {
@@ -495,16 +605,45 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--in" => { i += 1; in_path = Some(args.get(i).ok_or("--in needs value")?.clone()); }
-            "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
-            "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
-            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
-            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
-            "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
-            "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
-            "--aad" => { i += 1; aad = args.get(i).ok_or("--aad needs value")?.clone(); }
-            "--mode" => { i += 1; mode = args.get(i).ok_or("--mode needs value")?.clone(); }
-            "--stream-stdout" => { stream_stdout = true; }
+            "--in" => {
+                i += 1;
+                in_path = Some(args.get(i).ok_or("--in needs value")?.clone());
+            }
+            "--out" => {
+                i += 1;
+                out_path = Some(args.get(i).ok_or("--out needs value")?.clone());
+            }
+            "--key-hex" => {
+                i += 1;
+                key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone());
+            }
+            "--key-env" => {
+                i += 1;
+                key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone());
+            }
+            "--key-file" => {
+                i += 1;
+                key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone());
+            }
+            "--passphrase" => {
+                i += 1;
+                passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone());
+            }
+            "--passphrase-env" => {
+                i += 1;
+                passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone());
+            }
+            "--aad" => {
+                i += 1;
+                aad = args.get(i).ok_or("--aad needs value")?.clone();
+            }
+            "--mode" => {
+                i += 1;
+                mode = args.get(i).ok_or("--mode needs value")?.clone();
+            }
+            "--stream-stdout" => {
+                stream_stdout = true;
+            }
             "--threads" => {
                 i += 1;
                 threads = args
@@ -530,12 +669,19 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
         passphrase.as_deref(),
         passphrase_env.as_deref(),
     );
-    if let Some(ref mut s) = key_hex { wipe_string(s); }
-    if let Some(ref mut s) = passphrase { wipe_string(s); }
+    if let Some(ref mut s) = key_hex {
+        wipe_string(s);
+    }
+    if let Some(ref mut s) = passphrase {
+        wipe_string(s);
+    }
     let key_src = key_src?;
 
     let mut reader: Box<dyn Read> = match in_path {
-        Some(ref p) => Box::new(BufReader::with_capacity(IO_BUF_BYTES, File::open(p).map_err(|e| format!("{}: {}", p, e))?)),
+        Some(ref p) => Box::new(BufReader::with_capacity(
+            IO_BUF_BYTES,
+            File::open(p).map_err(|e| format!("{}: {}", p, e))?,
+        )),
         None => Box::new(BufReader::new(io::stdin())),
     };
 
@@ -622,7 +768,9 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
                 st.decrypt_stream_parallel(&eff_aad, threads, &mut chained, &mut stage_writer)
                     .map_err(|e| e.to_string())?;
                 let mut stage_file = stage_writer.into_inner().map_err(|e| e.to_string())?;
-                stage_file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                stage_file
+                    .seek(SeekFrom::Start(0))
+                    .map_err(|e| e.to_string())?;
                 let mut out = BufWriter::new(io::stdout());
                 io::copy(&mut stage_file, &mut out).map_err(|e| e.to_string())?;
                 out.flush().map_err(|e| e.to_string())?;
@@ -637,7 +785,10 @@ fn cmd_dec(args: &[String]) -> Result<(), String> {
             let pt = ZeroizingBytes(aead.open(&eff_aad, &blob).map_err(|e| e.to_string())?);
             if let Some(ref p) = out_path {
                 let mut atomic = AtomicOutput::create(Path::new(p))?;
-                atomic.writer_mut().write_all(&pt.0).map_err(|e| e.to_string())?;
+                atomic
+                    .writer_mut()
+                    .write_all(&pt.0)
+                    .map_err(|e| e.to_string())?;
                 atomic.commit()?;
             } else {
                 let mut out = BufWriter::new(io::stdout());
@@ -663,14 +814,37 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--out" => { i += 1; out_path = Some(args.get(i).ok_or("--out needs value")?.clone()); }
-            "--key-hex" => { i += 1; key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone()); }
-            "--key-env" => { i += 1; key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone()); }
-            "--key-file" => { i += 1; key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone()); }
-            "--passphrase" => { i += 1; passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone()); }
-            "--passphrase-env" => { i += 1; passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone()); }
-            "--nonce-hex" => { i += 1; nonce_hex = Some(args.get(i).ok_or("--nonce-hex needs value")?.clone()); }
-            "--sid" => { sid_mode = true; }
+            "--out" => {
+                i += 1;
+                out_path = Some(args.get(i).ok_or("--out needs value")?.clone());
+            }
+            "--key-hex" => {
+                i += 1;
+                key_hex = Some(args.get(i).ok_or("--key-hex needs value")?.clone());
+            }
+            "--key-env" => {
+                i += 1;
+                key_env = Some(args.get(i).ok_or("--key-env needs value")?.clone());
+            }
+            "--key-file" => {
+                i += 1;
+                key_file = Some(args.get(i).ok_or("--key-file needs value")?.clone());
+            }
+            "--passphrase" => {
+                i += 1;
+                passphrase = Some(args.get(i).ok_or("--passphrase needs value")?.clone());
+            }
+            "--passphrase-env" => {
+                i += 1;
+                passphrase_env = Some(args.get(i).ok_or("--passphrase-env needs value")?.clone());
+            }
+            "--nonce-hex" => {
+                i += 1;
+                nonce_hex = Some(args.get(i).ok_or("--nonce-hex needs value")?.clone());
+            }
+            "--sid" => {
+                sid_mode = true;
+            }
             "--help" | "-h" => usage(),
             other => return Err(format!("unknown flag: {}", other)),
         }
@@ -693,8 +867,12 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
             passphrase.as_deref(),
             passphrase_env.as_deref(),
         );
-        if let Some(ref mut s) = key_hex { wipe_string(s); }
-        if let Some(ref mut s) = passphrase { wipe_string(s); }
+        if let Some(ref mut s) = key_hex {
+            wipe_string(s);
+        }
+        if let Some(ref mut s) = passphrase {
+            wipe_string(s);
+        }
         match src? {
             KeySource::RawKey(k) => k,
             KeySource::Passphrase(pass) => {
@@ -706,7 +884,9 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
         }
     };
     let nonce = resolve_nonce(nonce_hex.as_deref(), true);
-    if let Some(ref mut s) = nonce_hex { wipe_string(s); }
+    if let Some(ref mut s) = nonce_hex {
+        wipe_string(s);
+    }
     let nonce = nonce?;
 
     let n6 = N6Key::new(&key.0, &nonce.0);
@@ -718,7 +898,10 @@ fn cmd_hear(args: &[String]) -> Result<(), String> {
         );
     } else {
         let (bytes, first, last) = render_fluid_wav(&n6, &path).map_err(|e| e.to_string())?;
-        println!("wrote {} ({} bytes, first_sample={}, last_sample={})", path, bytes, first, last);
+        println!(
+            "wrote {} ({} bytes, first_sample={}, last_sample={})",
+            path, bytes, first, last
+        );
     }
     Ok(())
 }
@@ -782,7 +965,10 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         *b = ((idx * 37 + 11) & 0xFF) as u8;
     }
 
-    println!("Octavo N6 single-threaded benchmark (payload = {} bytes)", size);
+    println!(
+        "Octavo N6 single-threaded benchmark (payload = {} bytes)",
+        size
+    );
     println!("-------------------------------------------------------------------------");
 
     // Core 64-block bench
@@ -797,14 +983,23 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         let dec = bench_mib_s(64 * BLOCK_LEN, min_s, || {
             core_key.decrypt_blocks(&mut blocks, 0, b);
         });
-        println!("  {:20} enc = {:8.1} MiB/s   dec = {:8.1} MiB/s", b.name(), enc, dec);
+        println!(
+            "  {:20} enc = {:8.1} MiB/s   dec = {:8.1} MiB/s",
+            b.name(),
+            enc,
+            dec
+        );
     }
 
     // POLYVAL bench
     let pv_key = [0x33u8; 16];
     println!("POLYVAL ({} bytes):", size);
     for pv in PolyvalBackend::supported_all() {
-        let min_s = if pv == PolyvalBackend::Portable { 0.05 } else { 0.30 };
+        let min_s = if pv == PolyvalBackend::Portable {
+            0.05
+        } else {
+            0.30
+        };
         let mut sink = 0u8;
         let rate = bench_mib_s(size, min_s, || {
             let tag = polyval_parts_with_backend(pv, &pv_key, &[aad, &msg]);
@@ -879,7 +1074,10 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     }
 
     if eff_threads > 1 {
-        println!("Stream SN6F ({} bytes, 64 KiB chunks, {} threads):", size, eff_threads);
+        println!(
+            "Stream SN6F ({} bytes, 64 KiB chunks, {} threads):",
+            size, eff_threads
+        );
         for cb in Backend::supported_all() {
             if cb == Backend::Portable {
                 continue;
@@ -889,11 +1087,27 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
                     continue;
                 }
                 let ct = stream
-                    .seal_bytes_parallel_with_backend(&nonce, aad, &msg, DEFAULT_CHUNK_SIZE, eff_threads, cb, pvb)
+                    .seal_bytes_parallel_with_backend(
+                        &nonce,
+                        aad,
+                        &msg,
+                        DEFAULT_CHUNK_SIZE,
+                        eff_threads,
+                        cb,
+                        pvb,
+                    )
                     .unwrap();
                 let enc = bench_mib_s(size, 0.30, || {
                     let c = stream
-                        .seal_bytes_parallel_with_backend(&nonce, aad, &msg, DEFAULT_CHUNK_SIZE, eff_threads, cb, pvb)
+                        .seal_bytes_parallel_with_backend(
+                            &nonce,
+                            aad,
+                            &msg,
+                            DEFAULT_CHUNK_SIZE,
+                            eff_threads,
+                            cb,
+                            pvb,
+                        )
                         .unwrap();
                     std::hint::black_box(c);
                 });
@@ -950,7 +1164,8 @@ fn cmd_selftest() -> Result<(), String> {
 
     // Cross-backend POLYVAL parity
     let pv_key = [0x5Au8; 16];
-    let ref_pv = polyval_parts_with_backend(PolyvalBackend::Portable, &pv_key, &[aad, &msg[..4099]]);
+    let ref_pv =
+        polyval_parts_with_backend(PolyvalBackend::Portable, &pv_key, &[aad, &msg[..4099]]);
     for pvb in PolyvalBackend::supported_all() {
         let got = polyval_parts_with_backend(pvb, &pv_key, &[aad, &msg[..4099]]);
         if got != ref_pv {
@@ -960,13 +1175,21 @@ fn cmd_selftest() -> Result<(), String> {
 
     // AEAD & Stream parity across all supported backend pairs
     let aead = N6Aead::new(&key);
-    let ref_aead =
-        aead.seal_with_backend(&nonce, aad, &msg[..4099], Backend::Portable, PolyvalBackend::Portable);
+    let ref_aead = aead.seal_with_backend(
+        &nonce,
+        aad,
+        &msg[..4099],
+        Backend::Portable,
+        PolyvalBackend::Portable,
+    );
     for cb in Backend::supported_all() {
         for pvb in PolyvalBackend::supported_all() {
             let blob = aead.seal_with_backend(&nonce, aad, &msg[..4099], cb, pvb);
             if blob != ref_aead {
-                return Err(format!("AEAD seal parity mismatch on ({:?}, {:?})", cb, pvb));
+                return Err(format!(
+                    "AEAD seal parity mismatch on ({:?}, {:?})",
+                    cb, pvb
+                ));
             }
             let pt = aead
                 .open_with_backend(aad, &blob, cb, pvb)
@@ -979,7 +1202,14 @@ fn cmd_selftest() -> Result<(), String> {
 
     let st = N6Stream::new(&key);
     let ref_stream = st
-        .seal_bytes_with_backend(&nonce, aad, &msg, 16_384, Backend::Portable, PolyvalBackend::Portable)
+        .seal_bytes_with_backend(
+            &nonce,
+            aad,
+            &msg,
+            16_384,
+            Backend::Portable,
+            PolyvalBackend::Portable,
+        )
         .map_err(|e| e.to_string())?;
     for cb in Backend::supported_all() {
         for pvb in PolyvalBackend::supported_all() {
@@ -987,7 +1217,10 @@ fn cmd_selftest() -> Result<(), String> {
                 .seal_bytes_with_backend(&nonce, aad, &msg, 16_384, cb, pvb)
                 .map_err(|e| e.to_string())?;
             if blob != ref_stream {
-                return Err(format!("Stream seal parity mismatch on ({:?}, {:?})", cb, pvb));
+                return Err(format!(
+                    "Stream seal parity mismatch on ({:?}, {:?})",
+                    cb, pvb
+                ));
             }
             let pt = st
                 .open_bytes_with_backend(aad, &blob, cb, pvb)
