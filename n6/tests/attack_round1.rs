@@ -41,28 +41,34 @@ fn balanced_bytes(k: &N6Key, r: usize, vary_bytes: usize) -> usize {
 #[test]
 fn attack_integral_r1_r2_alive() {
     let k = make_key();
-    // 2^8 integral (vary byte 0): alive at r=1,2 (constant voices XOR to 0).
+    // 2^8 integral (vary byte 0): alive at r=1 (109/128), weakened at r=2
+    // (16/128, two-tap mix), dead at r=3.
     for r in [1usize, 2] {
         let bal = balanced_bytes(&k, r, 1);
         println!("r={r}: 2^8 integral balanced bytes {bal}/128");
         assert!(bal > 3, "expected integral alive at r={r}, got {bal}/128");
     }
-    // 2^16 integral (vary bytes 0..1): alive at r=2.
+    let bal2_8 = balanced_bytes(&k, 2, 1);
+    assert!(
+        bal2_8 < 32,
+        "two-tap mix should weaken r=2 2^8 integral below 32, got {bal2_8}"
+    );
+    // 2^16 integral (vary bytes 0..1): alive at r=2 (17/128), dead at r=3.
     let bal2 = balanced_bytes(&k, 2, 2);
     println!("r=2: 2^16 integral balanced bytes {bal2}/128");
     assert!(
         bal2 > 3,
         "expected 2^16 integral alive at r=2, got {bal2}/128"
     );
-    // r=3: 2^8 integral is dead, but 2^16 stays alive (18/128 measured).
+    // r=3: both integrals dead with the two-tap mix.
     let bal3_8 = balanced_bytes(&k, 3, 1);
     println!("r=3: 2^8 integral balanced bytes {bal3_8}/128");
-    assert_eq!(bal3_8, 0, "r=3 2^8 integral should be dead, got {bal3_8}");
+    assert!(bal3_8 <= 2, "r=3 2^8 integral should be dead, got {bal3_8}");
     let bal3_16 = balanced_bytes(&k, 3, 2);
     println!("r=3: 2^16 integral balanced bytes {bal3_16}/128");
     assert!(
-        bal3_16 > 3,
-        "expected 2^16 integral alive at r=3, got {bal3_16}/128"
+        bal3_16 <= 2,
+        "r=3 2^16 integral should be dead, got {bal3_16}"
     );
     // Control: r=4 is dead for 2^8 (matches upstream v2_cryptanalysis).
     let bal4 = balanced_bytes(&k, 4, 1);

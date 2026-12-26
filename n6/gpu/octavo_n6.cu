@@ -237,13 +237,18 @@ __device__ __forceinline__ void counterpoint_mix(uint8_t* dst, const uint8_t* sr
     #pragma unroll
     for (int v = 0; v < 4; ++v) {
         int b = v * 16;
+        int nb = ((v + 1) & 3) * 16;  // two-tap: also voice v+1 of src
         uint64_t s_lo = load_le64(src + b);
         uint64_t s_hi = load_le64(src + b + 8);
-        uint64_t p0_lo, p0_hi, p1_lo, p1_hi;
+        uint64_t t_lo = load_le64(src + nb);
+        uint64_t t_hi = load_le64(src + nb + 8);
+        uint64_t p0_lo, p0_hi, p1_lo, p1_hi, q0_lo, q0_hi, q1_lo, q1_hi;
         clmul64(s_lo, load_le64(h + b), p0_lo, p0_hi);
         clmul64(s_hi, load_le64(h + b + 8), p1_lo, p1_hi);
-        uint64_t bass_lo = (p0_lo ^ p1_lo) + rotl64(s_lo, rot);
-        uint64_t bass_hi = (p0_hi ^ p1_hi) + rotl64(s_hi, rot);
+        clmul64(t_lo, load_le64(h + b), q0_lo, q0_hi);
+        clmul64(t_hi, load_le64(h + b + 8), q1_lo, q1_hi);
+        uint64_t bass_lo = ((p0_lo ^ p1_lo) + rotl64(s_lo, rot)) ^ ((q0_lo ^ q1_lo) + rotl64(t_lo, rot ^ 0x5A));
+        uint64_t bass_hi = ((p0_hi ^ p1_hi) + rotl64(s_hi, rot)) ^ ((q0_hi ^ q1_hi) + rotl64(t_hi, rot ^ 0x5A));
         store_le64(dst + b, load_le64(dst + b) ^ bass_lo);
         store_le64(dst + b + 8, load_le64(dst + b + 8) ^ bass_hi);
     }

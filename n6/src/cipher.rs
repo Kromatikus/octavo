@@ -968,11 +968,22 @@ pub mod portable {
             let g = |x: &[u8; 64], o: usize| {
                 u64::from_le_bytes(x[b + o..b + o + 8].try_into().unwrap())
             };
+            // Two-tap mix: voice v of dst also sees voice v+1 of src, so a
+            // varied input byte reaches two output voices per half-round.
             let (s_lo, s_hi) = (g(src, 0), g(src, 8));
+            let nb = ((v + 1) & 3) * 16;
+            let g2 = |x: &[u8; 64], o: usize| {
+                u64::from_le_bytes(x[nb + o..nb + o + 8].try_into().unwrap())
+            };
+            let (t_lo, t_hi) = (g2(src, 0), g2(src, 8));
             let (p0_lo, p0_hi) = clmul64(s_lo, g(h, 0));
             let (p1_lo, p1_hi) = clmul64(s_hi, g(h, 8));
-            let bass_lo = (p0_lo ^ p1_lo).wrapping_add(s_lo.rotate_left(rot));
-            let bass_hi = (p0_hi ^ p1_hi).wrapping_add(s_hi.rotate_left(rot));
+            let (q0_lo, q0_hi) = clmul64(t_lo, g(h, 0));
+            let (q1_lo, q1_hi) = clmul64(t_hi, g(h, 8));
+            let bass_lo = (p0_lo ^ p1_lo).wrapping_add(s_lo.rotate_left(rot))
+                ^ (q0_lo ^ q1_lo).wrapping_add(t_lo.rotate_left(rot ^ 0x5A));
+            let bass_hi = (p0_hi ^ p1_hi).wrapping_add(s_hi.rotate_left(rot))
+                ^ (q0_hi ^ q1_hi).wrapping_add(t_hi.rotate_left(rot ^ 0x5A));
             let d_lo = g(dst, 0) ^ bass_lo;
             let d_hi = g(dst, 8) ^ bass_hi;
             dst[b..b + 8].copy_from_slice(&d_lo.to_le_bytes());
