@@ -54,6 +54,16 @@ fn attack_integral_r1_r2_alive() {
         bal2 > 3,
         "expected 2^16 integral alive at r=2, got {bal2}/128"
     );
+    // r=3: 2^8 integral is dead, but 2^16 stays alive (18/128 measured).
+    let bal3_8 = balanced_bytes(&k, 3, 1);
+    println!("r=3: 2^8 integral balanced bytes {bal3_8}/128");
+    assert_eq!(bal3_8, 0, "r=3 2^8 integral should be dead, got {bal3_8}");
+    let bal3_16 = balanced_bytes(&k, 3, 2);
+    println!("r=3: 2^16 integral balanced bytes {bal3_16}/128");
+    assert!(
+        bal3_16 > 3,
+        "expected 2^16 integral alive at r=3, got {bal3_16}/128"
+    );
     // Control: r=4 is dead for 2^8 (matches upstream v2_cryptanalysis).
     let bal4 = balanced_bytes(&k, 4, 1);
     println!("r=4: 2^8 integral balanced bytes {bal4}/128 (control)");
@@ -74,6 +84,22 @@ fn attack_bit_dependency_incomplete_r1() {
     );
     println!("r=1: {comp}/1024 complete bit-dependency");
     assert!(comp < 1024, "r=1 should be incomplete, got {comp}/1024");
+}
+
+#[test]
+fn attack_bit_dependency_completes_at_r3() {
+    let k = make_key();
+    let (comp, _min_in, _) = bit_dependency_1024(
+        &|b, rr| k.encrypt_rounds_portable(b, 0, rr),
+        3,
+        24,
+        0xCAFE_BABE,
+    );
+    println!("r=3: {comp}/1024 complete bit-dependency");
+    assert_eq!(
+        comp, 1024,
+        "r=3 should have full bit-dependency, got {comp}"
+    );
 }
 
 #[test]
