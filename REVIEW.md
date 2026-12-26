@@ -10,6 +10,8 @@ Base: `n6-v1.0.2` (`e6b954e`).
 | `06ed2d0` | Fix Windows `enc`: `BCryptGenRandom` instead of `/dev/urandom` |
 | `baa28cc` | CI scoped to files this branch touches (upstream has pre-existing fmt/clippy debt) |
 | `c1c9e7f` | Prove reduced-round breaks (see below) |
+| `8491bc1` | SN5F v1 -> SN6F converter (n6/src/convert.rs) |
+| `f52ad00` | CUDA device backend: opt-in `Backend::Cuda`, scalar port of the portable core in `n6/gpu/octavo_n6.cu`, 8,592-byte schedule blob; verified on the 5090 host (CUDA 13.4, `--features cuda`, full suite 64 passed) |
 
 ## The Windows break (proved)
 
@@ -48,6 +50,13 @@ breaks CRC32C linearity — 20/36 affine violations, earlier diagnostic).
 - `rustfmt --edition 2021 --check n6/src/main.rs n6/tests/attack_round1.rs` — clean.
 - `cargo clippy` — no warnings in my files (upstream has ~20 pre-existing).
 
+## Files touched (this session)
+
+- `n6/src/cipher.rs` - `Backend::Cuda` variant + dispatch (falls back to portable).
+- `n6/src/cuda.rs`, `n6/src/cuda_schedule.rs`, `n6/gpu/octavo_n6.cu`, `n6/build.rs` - CUDA backend.
+- `n6/tests/cuda_backend.rs` - GPU vs portable equivalence + start-index tests.
+- `n6/Cargo.toml` - `cuda` feature.
+
 ## Files touched
 
 - `n6/src/main.rs` — `fill_random` only.
@@ -58,4 +67,5 @@ breaks CRC32C linearity — 20/36 affine violations, earlier diagnostic).
 ## Not done
 
 - Push + PR (needs GitHub auth for Kromatikus).
-- #2 GPU backend, #4 converter, #5 `hear --sid` Shorts, #6 fuzzing.
+- #2 GPU backend (done, `f52ad00`), #4 converter (done, `8491bc1`), #5 `hear --sid` Shorts (already upstream: `render_sid_wav` in `n6/src/hear.rs`, ~29.5 s SID 6581-style render), #6 fuzzing.
+- Release assets: `.github/workflows/release.yml` already builds win/linux x86_64 + linux aarch64 with smoke test + SHA256SUMS; needs a tag push to produce assets (push still pending).
