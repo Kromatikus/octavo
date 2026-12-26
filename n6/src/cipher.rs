@@ -15,11 +15,11 @@
 //!
 //! Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
+#[cfg(target_arch = "aarch64")]
+use crate::arm;
 use crate::sha256::Sha256;
 #[cfg(target_arch = "x86_64")]
 use crate::x86;
-#[cfg(target_arch = "aarch64")]
-use crate::arm;
 
 use core::sync::atomic::{compiler_fence, Ordering};
 
@@ -36,11 +36,20 @@ pub enum Backend {
     Avx2Aesni,
     Avx512Orch,
     NeonCrypto,
+    /// CUDA device backend (`n6/gpu/octavo_n6.cu`), opt-in via the `cuda` feature.
+    /// Never the default: `best()` stays a CPU backend, so nothing changes unless
+    /// the caller asks for `Backend::Cuda` explicitly.
+    Cuda,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 4] =
-        [Backend::Portable, Backend::Avx2Aesni, Backend::Avx512Orch, Backend::NeonCrypto];
+    pub const ALL: [Backend; 5] = [
+        Backend::Portable,
+        Backend::Avx2Aesni,
+        Backend::Avx512Orch,
+        Backend::NeonCrypto,
+        Backend::Cuda,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -48,6 +57,7 @@ impl Backend {
             Backend::Avx2Aesni => "avx2+aesni",
             Backend::Avx512Orch => "avx512+orch",
             Backend::NeonCrypto => "aarch64+neon-crypto",
+            Backend::Cuda => "cuda",
         }
     }
 
@@ -97,6 +107,12 @@ impl Backend {
                     false
                 }
             }
+            // Opt-in only: the device is probed lazily on first use, and a
+            // missing / no-nvcc build reports false rather than failing.
+            #[cfg(feature = "cuda")]
+            Backend::Cuda => crate::cuda::device_available(),
+            #[cfg(not(feature = "cuda"))]
+            Backend::Cuda => false,
         }
     }
 
@@ -144,7 +160,13 @@ struct Kdf {
 
 impl Kdf {
     fn new(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Self {
-        Self { key: *key, nonce: *nonce, ctr: 0, block: [0u8; 32], pos: 32 }
+        Self {
+            key: *key,
+            nonce: *nonce,
+            ctr: 0,
+            block: [0u8; 32],
+            pos: 32,
+        }
     }
     fn next_block(&mut self) {
         let mut h = Sha256::new();
@@ -429,6 +451,13 @@ impl N6Key {
                 #[cfg(not(target_arch = "aarch64"))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
+            Backend::Cuda => {
+                #[cfg(feature = "cuda")]
+                if crate::cuda::encrypt_blocks(self, blocks, start_idx) {
+                    return;
+                }
+                unreachable_portable_enc(self, blocks, start_idx);
+            }
         }
     }
 
@@ -466,6 +495,13 @@ impl N6Key {
                     arm::neon::decrypt_blocks(self, blocks, start_idx)
                 }
                 #[cfg(not(target_arch = "aarch64"))]
+                unreachable_portable_dec(self, blocks, start_idx);
+            }
+            Backend::Cuda => {
+                #[cfg(feature = "cuda")]
+                if crate::cuda::decrypt_blocks(self, blocks, start_idx) {
+                    return;
+                }
                 unreachable_portable_dec(self, blocks, start_idx);
             }
         }
@@ -802,8 +838,10 @@ pub(crate) fn splitmix64_finalize(mut z: u64) -> u64 {
 #[inline]
 pub fn scalar_phase_128_portable(seed0: u64, seed1: u64, idx: u64) -> [u8; 16] {
     let c0 = crc32c_u64_portable(seed0 as u32, idx ^ seed1) as u64;
-    let c1 =
-        crc32c_u64_portable((seed0 >> 32) as u32, idx.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed0) as u64;
+    let c1 = crc32c_u64_portable(
+        (seed0 >> 32) as u32,
+        idx.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed0,
+    ) as u64;
     let lo = splitmix64_finalize(c0 | (c1 << 32)).rotate_left(27) ^ seed0;
     let hi = splitmix64_finalize(c1 | (c0 << 32)).rotate_left(31) ^ seed1;
     let mut out = [0u8; 16];
@@ -833,7 +871,10 @@ pub fn bit_dependency_1024(
             c.copy_from_slice(&next().to_le_bytes());
         }
     }
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
     let chunk = 1024usize.div_ceil(threads);
     // rows[i] = 1024-bit mask of output bits that depend on input bit i
     let mut rows = vec![[0u64; 16]; 1024];
@@ -924,7 +965,9 @@ pub mod portable {
     fn counterpoint_mix(dst: &mut [u8; 64], src: &[u8; 64], h: &[u8; 64], rot: u32) {
         for v in 0..4 {
             let b = v * 16;
-            let g = |x: &[u8; 64], o: usize| u64::from_le_bytes(x[b + o..b + o + 8].try_into().unwrap());
+            let g = |x: &[u8; 64], o: usize| {
+                u64::from_le_bytes(x[b + o..b + o + 8].try_into().unwrap())
+            };
             let (s_lo, s_hi) = (g(src, 0), g(src, 8));
             let (p0_lo, p0_hi) = clmul64(s_lo, g(h, 0));
             let (p1_lo, p1_hi) = clmul64(s_hi, g(h, 8));
@@ -1040,8 +1083,14 @@ mod tests {
 
     #[test]
     fn sha256_nist_vectors() {
-        assert_eq!(hex(&sha256::sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(hex(&sha256::sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hex(&sha256::sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(&sha256::sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         // multi-block + incremental update across buffer boundaries
         let long = vec![b'a'; 1000];
         let mut h = sha256::Sha256::new();
@@ -1050,7 +1099,9 @@ mod tests {
         }
         assert_eq!(hex(&h.finalize()), hex(&sha256::sha256(&long)));
         assert_eq!(
-            hex(&sha256::sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+            hex(&sha256::sha256(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }
@@ -1069,7 +1120,8 @@ mod tests {
             let p = crc32c_u64_portable(c, v);
             #[cfg(target_arch = "x86_64")]
             if std::is_x86_feature_detected!("sse4.2") {
-                assert_eq!(p, unsafe { core::arch::x86_64::_mm_crc32_u64(c as u64, v) } as u32);
+                assert_eq!(p, unsafe { core::arch::x86_64::_mm_crc32_u64(c as u64, v) }
+                    as u32);
             }
             #[cfg(target_arch = "aarch64")]
             if std::arch::is_aarch64_feature_detected!("crc") {
@@ -1080,7 +1132,10 @@ mod tests {
 
     fn sample_keys() -> Vec<N6Key> {
         let mut rng = Rng(0xABCDEF01);
-        let mut v = vec![N6Key::new(&[0u8; 32], &[0u8; 16]), N6Key::new(&[0xFF; 32], &[0xFF; 16])];
+        let mut v = vec![
+            N6Key::new(&[0u8; 32], &[0u8; 16]),
+            N6Key::new(&[0xFF; 32], &[0xFF; 16]),
+        ];
         for _ in 0..3 {
             let mut k = [0u8; 32];
             let mut n = [0u8; 16];
@@ -1132,8 +1187,14 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 20);
-        assert!(Backend::ALL.iter().any(|b| b.supported() && *b != Backend::Portable) || cfg!(not(any(target_arch = "x86_64", target_arch = "aarch64"))));
+        // 5 backends (Portable, AVX2, AVX-512, NEON, CUDA) x 5 sample keys.
+        assert_eq!(checked, 25);
+        assert!(
+            Backend::ALL
+                .iter()
+                .any(|b| b.supported() && *b != Backend::Portable)
+                || cfg!(not(any(target_arch = "x86_64", target_arch = "aarch64")))
+        );
         println!("best backend: {}", Backend::best().name());
     }
 
@@ -1225,7 +1286,8 @@ mod tests {
     fn full_1024x1024_round4_bit_dependency_5_keys() {
         for (ki, k) in sample_keys().iter().enumerate() {
             let f = |b: &mut Blk, r: usize| k.encrypt_rounds_portable(b, 0, r);
-            let (complete, min_in, inc) = bit_dependency_1024(&f, 4, 32, 0x1234_5678_9ABC_DEF1 + ki as u64);
+            let (complete, min_in, inc) =
+                bit_dependency_1024(&f, 4, 32, 0x1234_5678_9ABC_DEF1 + ki as u64);
             println!("key {ki}: round 4 complete {complete}/1024 (min inputs per output {min_in})");
             assert_eq!(complete, 1024, "key {ki} incomplete at round 4: {:?}", inc);
         }

@@ -11,6 +11,13 @@ description = "Octavo N6 — 1024-bit Treble/Bass counterpoint + CRC32 fluidity 
 octavo-n5 = { path = "../n5/rust" }
 octavo_n5_file = { package = "octavo-n5-cli", path = "../n5/cli" }
 
+[features]
+# CUDA device backend (n6/gpu/octavo_n6.cu, built by build.rs with nvcc).
+# Opt-in: Backend::Cuda only appears in supported_all() when a cubin built
+# and a device is present; everything else is unchanged.
+default = []
+cuda = []
+
 [[bin]]
 name = "octavo-n6"
 path = "src/main.rs"
