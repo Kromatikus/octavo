@@ -50,11 +50,17 @@ fn attack_integral_r1_r2_alive() {
     // 2^16 integral (vary bytes 0..1): alive at r=2.
     let bal2 = balanced_bytes(&k, 2, 2);
     println!("r=2: 2^16 integral balanced bytes {bal2}/128");
-    assert!(bal2 > 3, "expected 2^16 integral alive at r=2, got {bal2}/128");
+    assert!(
+        bal2 > 3,
+        "expected 2^16 integral alive at r=2, got {bal2}/128"
+    );
     // Control: r=4 is dead for 2^8 (matches upstream v2_cryptanalysis).
     let bal4 = balanced_bytes(&k, 4, 1);
     println!("r=4: 2^8 integral balanced bytes {bal4}/128 (control)");
-    assert!(bal4 <= 3, "control: r=4 2^8 integral should be dead, got {bal4}");
+    assert!(
+        bal4 <= 3,
+        "control: r=4 2^8 integral should be dead, got {bal4}"
+    );
 }
 
 #[test]
@@ -105,5 +111,8 @@ fn attack_differential_r1_huge() {
         .map(|&c| ((c as f64) - mean).abs() / sd)
         .fold(0.0f64, f64::max);
     println!("r=1: 1-bit diff max|z| = {max_z:.2}");
-    assert!(max_z > 20.0, "expected huge r=1 differential bias, got {max_z}");
+    assert!(
+        max_z > 20.0,
+        "expected huge r=1 differential bias, got {max_z}"
+    );
 }
