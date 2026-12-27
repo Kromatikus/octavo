@@ -85,40 +85,40 @@ fn derive_subkey(master_key: &[u8; KEY_LEN], label: &[u8]) -> [u8; KEY_LEN] {
 
 /// Keyed Octavo N6 POLYVAL-SIV AEAD instance. Zeroizes key material on drop.
 pub struct N6Aead {
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     k_ak: N6Key,
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     k_tag: N6Key,
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     k_enc: N6Key,
-    /// Compact mode: only the 32-byte master key is stored; the three N6 sub-keys are
+    /// Octavo Mini mode: only the 32-byte master key is stored; the three N6 sub-keys are
     /// re-derived on the fly for each operation.
-    #[cfg(feature = "compact")]
+    #[cfg(feature = "mini")]
     master: [u8; KEY_LEN],
 }
 
-#[cfg(feature = "compact")]
+#[cfg(feature = "mini")]
 impl Drop for N6Aead {
     fn drop(&mut self) {
         wipe_bytes(&mut self.master);
     }
 }
 
-#[cfg(feature = "compact")]
+#[cfg(feature = "mini")]
 const AK_NONCE: &[u8; NONCE_LEN] = b"SN6C/PV-AK-V1\0\0\0";
-#[cfg(feature = "compact")]
+#[cfg(feature = "mini")]
 const TG_NONCE: &[u8; NONCE_LEN] = b"SN6C/PV-TG-V1\0\0\0";
-#[cfg(feature = "compact")]
+#[cfg(feature = "mini")]
 const EN_NONCE: &[u8; NONCE_LEN] = b"SN6C/PV-EN-V1\0\0\0";
 
 impl N6Aead {
     /// Construct a new AEAD instance from a 32-byte master key.
     pub fn new(master_key: &[u8; KEY_LEN]) -> Self {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
             Self { master: *master_key }
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         let mut sk_ak = derive_subkey(master_key, b"AK");
         let mut sk_tg = derive_subkey(master_key, b"TG");
@@ -136,8 +136,8 @@ impl N6Aead {
         }
     }
 
-    /// Compact mode: derive one of the three N6 sub-keys on the fly.
-    #[cfg(feature = "compact")]
+    /// Octavo Mini mode: derive one of the three N6 sub-keys on the fly.
+    #[cfg(feature = "mini")]
     #[inline(never)]
     fn sub_key(&self, label: &[u8], nonce: &[u8; NONCE_LEN]) -> N6Key {
         let mut sk = derive_subkey(&self.master, label);
@@ -150,9 +150,9 @@ impl N6Aead {
         let mut blk = [[0u8; BLOCK_LEN]; 1];
         blk[0][0..8].copy_from_slice(b"SN6C/AK\0");
         blk[0][16..32].copy_from_slice(nonce);
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         self.sub_key(b"AK", AK_NONCE).encrypt_blocks(&mut blk, 0, backend);
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         self.k_ak.encrypt_blocks(&mut blk, 0, backend);
         let mut out = [0u8; 16];
         out.copy_from_slice(&blk[0][0..16]);
@@ -167,9 +167,9 @@ impl N6Aead {
         let mut t_blk = [[0u8; BLOCK_LEN]; 1];
         t_blk[0][0..16].copy_from_slice(&s);
         t_blk[0][16..24].copy_from_slice(b"SN6C/TAG");
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         self.sub_key(b"TG", TG_NONCE).encrypt_blocks(&mut t_blk, 0, backend);
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         self.k_tag.encrypt_blocks(&mut t_blk, 0, backend);
 
         let mut tag = [0u8; TAG_LEN];
@@ -213,9 +213,9 @@ impl N6Aead {
     ) -> [u8; TAG_LEN] {
         assert_eq!(out_ct.len(), plaintext.len(), "out_ct length must equal plaintext length");
         let tag = self.compute_tag(nonce, aad, plaintext, backend, pv_backend);
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         self.sub_key(b"EN", EN_NONCE).ctr_xor_copy(nonce, &tag, 0, plaintext, out_ct, backend);
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         self.k_enc.ctr_xor_copy(nonce, &tag, 0, plaintext, out_ct, backend);
         tag
     }
@@ -260,7 +260,7 @@ impl N6Aead {
         let mut blk_idx = 0u64;
         while offset < ciphertext.len() {
             let end = (offset + DECRYPT_TILE_BYTES).min(ciphertext.len());
-            #[cfg(feature = "compact")]
+            #[cfg(feature = "mini")]
             self.sub_key(b"EN", EN_NONCE).ctr_xor_copy(
                 nonce,
                 tag,
@@ -269,7 +269,7 @@ impl N6Aead {
                 &mut out_pt[offset..end],
                 backend,
             );
-            #[cfg(not(feature = "compact"))]
+            #[cfg(not(feature = "mini"))]
             self.k_enc.ctr_xor_copy(
                 nonce,
                 tag,

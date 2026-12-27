@@ -159,6 +159,47 @@ by a few percent between runs. For comparison, on the same CPU OpenSSL
 AES-256-GCM is about 9.6 GiB/s and ChaCha20-Poly1305 about 3.5 GiB/s (16 KiB
 buffers, single core).
 
+## Octavo Mini (low-RAM `no_std` mode)
+
+**Octavo Mini** is the opt-in low-RAM mode of N6 for small microcontrollers. Build the
+`#![no_std]` core with the `mini` feature:
+
+```bash
+cargo build --release --manifest-path n6/Cargo.toml --no-default-features --features mini
+```
+
+- `N6Key` stores only the 32-byte key, 16-byte nonce and a small schedule tail; per-round
+  material is regenerated on the fly. `N6Aead` stores only the 32-byte master key and
+  re-derives its three N6 sub-keys per operation. CTR uses a single 128-byte block buffer.
+- The wire format and the frozen KATs are identical to the default build, so Octavo Mini
+  output interoperates byte for byte with standard N6.
+- Zero external dependencies. The portable backend is used.
+- The `mini` feature also works with the default `std` build.
+
+Measured on QEMU with `opt-level = "z"`; every run returned `RESULT == 0` (all frozen KATs passed):
+
+| Stored state | Default `no_std` | Octavo Mini |
+|---|---|---|
+| `N6Aead` | 38,064 B | **32 B** |
+| `N6Key` | 12,688 B | **448 B** |
+| `Polyval` | 33 B | 33 B |
+| `Sha256` | 112 B | 112 B |
+
+| Target | Operation | Flash | Peak stack |
+|---|---|---|---|
+| Cortex-M0+ (`thumbv6m-none-eabi`) | `seal` | 14,953 B | 4,140 B |
+| Cortex-M0+ (`thumbv6m-none-eabi`) | `open` | 18,006 B | 4,172 B |
+| Cortex-M0+ (`thumbv6m-none-eabi`) | full KAT smoke test | 21,477 B | 7,852 B |
+| Cortex-M4 (`thumbv7em-none-eabi`) | `seal` | 14,463 B | 4,056 B |
+| Cortex-M4 (`thumbv7em-none-eabi`) | `open` | 17,138 B | 4,112 B |
+| Cortex-M4 (`thumbv7em-none-eabi`) | full KAT smoke test | 20,043 B | 7,592 B |
+
+The smallest microcontroller class Octavo Mini fits comfortably is a **Cortex-M0+ with
+32 KB Flash and 16 KB RAM**. An 8 KB RAM part is too tight once firmware shares the stack.
+
+Octavo Mini is the same homemade cipher. **Octavo is still homemade; for real secrets use
+AES-GCM-SIV, age, or libsodium.**
+
 ## Honest verdict
 
 N6 v2 has in-house tests only: frozen KATs (including RFC 8452 POLYVAL and RFC 7914

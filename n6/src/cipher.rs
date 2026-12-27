@@ -16,9 +16,9 @@
 //! Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
 use crate::sha256::Sha256;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
 use crate::x86;
-#[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
+#[cfg(all(target_arch = "aarch64", not(feature = "mini")))]
 use crate::arm;
 
 use core::sync::atomic::{compiler_fence, Ordering};
@@ -266,36 +266,36 @@ fn compose_perm64(vperm: &[u8; 64], voice_shift: usize) -> ([u8; 64], [u8; 64]) 
 
 /// N6 key schedule output. All key material is wiped when dropped.
 pub struct N6Key {
-    /// Compact mode: only the 32-byte key, 16-byte nonce and the small schedule tail
+    /// Octavo Mini mode: only the 32-byte key, 16-byte nonce and the small schedule tail
     /// (whitening, phase seeds and lane masks) are stored; per-round material is
     /// regenerated on the fly (byte-identical schedule).
-    #[cfg(feature = "compact")]
+    #[cfg(feature = "mini")]
     seed_key: [u8; KEY_LEN],
-    #[cfg(feature = "compact")]
+    #[cfg(feature = "mini")]
     seed_nonce: [u8; NONCE_LEN],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) rk_lo: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) rk_hi: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) h0: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) h1: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) vperm_lo: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) vperm_lo_inv: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) vperm_hi: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) vperm_hi_inv: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) perm64_lo: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) perm64_lo_inv: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) perm64_hi: [[u8; 64]; NR],
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) perm64_hi_inv: [[u8; 64]; NR],
     pub(crate) white_in_lo: [u8; 64],
     pub(crate) white_in_hi: [u8; 64],
@@ -310,9 +310,9 @@ pub struct N6Key {
 impl N6Key {
     /// Derive an N6 key schedule from a 32-byte key and 16-byte nonce/tweak.
     pub fn new(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Self {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
-            let t = compact::load_tail(key, nonce);
+            let t = mini::load_tail(key, nonce);
             N6Key {
                 seed_key: *key,
                 seed_nonce: *nonce,
@@ -326,7 +326,7 @@ impl N6Key {
                 phase_lane_mask_hi: t.mask_hi,
             }
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         let mut kdf = Kdf::new(key, nonce);
         let mut k = N6Key {
@@ -399,7 +399,7 @@ impl N6Key {
     /// True if every byte of key material is zero (used by the zeroization smoke test).
     #[doc(hidden)]
     pub fn is_wiped(&self) -> bool {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
             let mut acc = 0u8;
             let tail: [&[u8]; 6] = [
@@ -426,7 +426,7 @@ impl N6Key {
             }
             acc == 0
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         let mut acc = 0u8;
         let mut check = |s: &[u8]| {
@@ -463,7 +463,7 @@ impl N6Key {
 
     /// Wipe all key material (also done automatically on drop).
     pub fn zeroize(&mut self) {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
             wipe(&mut self.seed_key);
             wipe(&mut self.seed_nonce);
@@ -480,7 +480,7 @@ impl N6Key {
             }
             compiler_fence(Ordering::SeqCst);
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         for r in 0..NR {
             wipe(&mut self.rk_lo[r]);
@@ -521,30 +521,30 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
-                #[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
+                #[cfg(all(target_arch = "aarch64", not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     arm::neon::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "aarch64", not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "mini"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
         }
@@ -560,30 +560,30 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
-                #[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
+                #[cfg(all(target_arch = "aarch64", not(feature = "mini")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     arm::neon::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "aarch64", not(feature = "compact"))))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "mini"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
         }
@@ -606,18 +606,18 @@ impl N6Key {
             return;
         }
         match backend.resolve() {
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
             Backend::Avx512Orch => unsafe {
                 x86::avx512::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "mini")))]
             Backend::Avx2Aesni => unsafe {
                 x86::avx2::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
             resolved => {
-                #[cfg(feature = "compact")]
+                #[cfg(feature = "mini")]
                 const BATCH: usize = 1; // single 128-byte block buffer on tiny chips
-                #[cfg(not(feature = "compact"))]
+                #[cfg(not(feature = "mini"))]
                 const BATCH: usize = 64;
                 let mut ks = [[0u8; BLOCK_LEN]; BATCH];
                 let mut offset = 0usize;
@@ -675,11 +675,11 @@ impl N6Key {
 
     /// 128-bit fluidity phase for a block index (portable reference).
     pub fn phase(&self, idx: u64) -> [u8; 16] {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
             scalar_phase_128_portable(self.phase_seed0, self.phase_seed1, idx)
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
             scalar_phase_128_portable(self.phase_seed0, self.phase_seed1, idx)
         }
@@ -1066,7 +1066,7 @@ pub mod portable {
         }
     }
 
-    #[cfg(not(feature = "compact"))]
+    #[cfg(not(feature = "mini"))]
     pub(crate) fn expand_phase(key: &N6Key, idx: u64) -> ([u8; 64], [u8; 64]) {
         let p16 = scalar_phase_128_portable(key.phase_seed0, key.phase_seed1, idx);
         let mut plo = [0u8; 64];
@@ -1081,11 +1081,11 @@ pub mod portable {
     }
 
     pub fn encrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
-            super::compact::encrypt(key, block, idx, rounds);
+            super::mini::encrypt(key, block, idx, rounds);
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         let (plo, phi) = expand_phase(key, idx);
         let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
@@ -1115,11 +1115,11 @@ pub mod portable {
     }
 
     pub fn decrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
-        #[cfg(feature = "compact")]
+        #[cfg(feature = "mini")]
         {
-            super::compact::decrypt(key, block, idx, rounds);
+            super::mini::decrypt(key, block, idx, rounds);
         }
-        #[cfg(not(feature = "compact"))]
+        #[cfg(not(feature = "mini"))]
         {
         let (plo, phi) = expand_phase(key, idx);
         let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
@@ -1410,13 +1410,13 @@ mod tests {
     fn key_schedule_bijective_bridges_and_harmonics() {
         for k in sample_keys() {
             for r in 0..NR {
-                #[cfg(feature = "compact")]
+                #[cfg(feature = "mini")]
                 let (plo_, phi_, plo_inv, phi_inv, h0_, h1_) = {
-                    let fwd = compact::round_at(&k.seed_key, &k.seed_nonce, r, false);
-                    let inv = compact::round_at(&k.seed_key, &k.seed_nonce, r, true);
+                    let fwd = mini::round_at(&k.seed_key, &k.seed_nonce, r, false);
+                    let inv = mini::round_at(&k.seed_key, &k.seed_nonce, r, true);
                     (fwd.perm_lo, fwd.perm_hi, inv.perm_lo, inv.perm_hi, fwd.h0, fwd.h1)
                 };
-                #[cfg(not(feature = "compact"))]
+                #[cfg(not(feature = "mini"))]
                 let (plo_, phi_, plo_inv, phi_inv, h0_, h1_) = (
                     k.perm64_lo[r],
                     k.perm64_hi[r],
@@ -1457,11 +1457,11 @@ mod tests {
 
 
 // ---------------------------------------------------------------------------------------------
-// Compact (low-RAM) key schedule: round material is regenerated on the fly from the
-// stored 32-byte key + 16-byte nonce instead of being cached (opt-in feature "compact").
+// Octavo Mini (low-RAM) key schedule: round material is regenerated on the fly from the
+// stored 32-byte key + 16-byte nonce instead of being cached (opt-in feature "mini").
 // ---------------------------------------------------------------------------------------------
-#[cfg(feature = "compact")]
-mod compact {
+#[cfg(feature = "mini")]
+mod mini {
     use super::*;
 
     /// Tail of the key schedule (everything after the 16 rounds).
@@ -1714,9 +1714,9 @@ mod compact {
 
 }
 
-#[cfg(feature = "compact")]
+#[cfg(feature = "mini")]
 impl Kdf {
-    /// Snapshot of the expander position (compact decryption regenerates rounds in reverse).
+    /// Snapshot of the expander position (mini decryption regenerates rounds in reverse).
     fn snapshot(&self) -> Kdf {
         Kdf { key: self.key, nonce: self.nonce, ctr: self.ctr, block: self.block, pos: self.pos }
     }

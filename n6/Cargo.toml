@@ -12,7 +12,7 @@ std = []
 # Opt-in low-RAM mode: N6Key stores only key+nonce and N6Aead only the master key;
 # round keys are regenerated on the fly and CTR uses a single 128-byte block buffer.
 # Byte-identical output; portable backend only. Works with or without `std`.
-compact = []
+mini = []
 
 [[bin]]
 name = "octavo-n6"
