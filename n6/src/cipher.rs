@@ -516,6 +516,9 @@ impl N6Key {
     pub fn encrypt_blocks(&self, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64, backend: Backend) {
         match backend.resolve() {
             Backend::Portable => {
+                #[cfg(feature = "mini")]
+                mini::encrypt_blocks(self, blocks, start_idx);
+                #[cfg(not(feature = "mini"))]
                 for (i, b) in blocks.iter_mut().enumerate() {
                     portable::encrypt(self, b, start_idx.wrapping_add(i as u64), NR);
                 }
@@ -555,6 +558,9 @@ impl N6Key {
     pub fn decrypt_blocks(&self, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64, backend: Backend) {
         match backend.resolve() {
             Backend::Portable => {
+                #[cfg(feature = "mini")]
+                mini::decrypt_blocks(self, blocks, start_idx);
+                #[cfg(not(feature = "mini"))]
                 for (i, b) in blocks.iter_mut().enumerate() {
                     portable::decrypt(self, b, start_idx.wrapping_add(i as u64), NR);
                 }
@@ -616,7 +622,7 @@ impl N6Key {
             },
             resolved => {
                 #[cfg(feature = "mini")]
-                const BATCH: usize = 1; // single 128-byte block buffer on tiny chips
+                const BATCH: usize = mini::MINI_BATCH_BLOCKS; // 8 x 128-byte keystream blocks (1 KiB) on the stack
                 #[cfg(not(feature = "mini"))]
                 const BATCH: usize = 64;
                 let mut ks = [[0u8; BLOCK_LEN]; BATCH];
@@ -694,6 +700,9 @@ impl Drop for N6Key {
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn unreachable_portable_enc(k: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+    #[cfg(feature = "mini")]
+    mini::encrypt_blocks(k, blocks, start_idx);
+    #[cfg(not(feature = "mini"))]
     for (i, b) in blocks.iter_mut().enumerate() {
         portable::encrypt(k, b, start_idx.wrapping_add(i as u64), NR);
     }
@@ -710,6 +719,9 @@ fn unreachable_portable_enc(_k: &N6Key, _blocks: &mut [[u8; BLOCK_LEN]], _start_
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn unreachable_portable_dec(k: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+    #[cfg(feature = "mini")]
+    mini::decrypt_blocks(k, blocks, start_idx);
+    #[cfg(not(feature = "mini"))]
     for (i, b) in blocks.iter_mut().enumerate() {
         portable::decrypt(k, b, start_idx.wrapping_add(i as u64), NR);
     }
@@ -721,12 +733,18 @@ fn unreachable_portable_dec(k: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn portable_all_enc(k: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+    #[cfg(feature = "mini")]
+    mini::encrypt_blocks(k, blocks, start_idx);
+    #[cfg(not(feature = "mini"))]
     for (i, b) in blocks.iter_mut().enumerate() {
         portable::encrypt(k, b, start_idx.wrapping_add(i as u64), NR);
     }
 }
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn portable_all_dec(k: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+    #[cfg(feature = "mini")]
+    mini::decrypt_blocks(k, blocks, start_idx);
+    #[cfg(not(feature = "mini"))]
     for (i, b) in blocks.iter_mut().enumerate() {
         portable::decrypt(k, b, start_idx.wrapping_add(i as u64), NR);
     }
@@ -1635,6 +1653,141 @@ mod mini {
             skip_round(&mut kdf);
         }
         read_round(&mut kdf, inverse)
+    }
+
+    /// Blocks processed together by the round-outer batched mini path.
+    pub(super) const MINI_BATCH_BLOCKS: usize = 8;
+
+    /// Split a 128-byte block into its two 64-byte staffs in place.
+    #[inline(always)]
+    fn staffs(block: &mut [u8; BLOCK_LEN]) -> (&mut [u8; 64], &mut [u8; 64]) {
+        let (lo, hi) = block.split_at_mut(64);
+        (lo.try_into().unwrap(), hi.try_into().unwrap())
+    }
+
+    /// Per-block expanded phases for one batch (kept on the stack, wiped after use).
+    struct BatchPhases {
+        lo: [[u8; 64]; MINI_BATCH_BLOCKS],
+        hi: [[u8; 64]; MINI_BATCH_BLOCKS],
+    }
+
+    impl BatchPhases {
+        fn new(t: &N6Key, start_idx: u64, n: usize) -> Self {
+            let mut p = BatchPhases {
+                lo: [[0; 64]; MINI_BATCH_BLOCKS],
+                hi: [[0; 64]; MINI_BATCH_BLOCKS],
+            };
+            for i in 0..n {
+                let (plo, phi) = expand_phase(t, start_idx.wrapping_add(i as u64));
+                p.lo[i] = plo;
+                p.hi[i] = phi;
+            }
+            p
+        }
+    }
+
+    impl Drop for BatchPhases {
+        fn drop(&mut self) {
+            for i in 0..MINI_BATCH_BLOCKS {
+                wipe(&mut self.lo[i]);
+                wipe(&mut self.hi[i]);
+            }
+        }
+    }
+
+    /// Round-outer batched encryption: each round's key material is derived ONCE per batch
+    /// and applied to every block in the batch (byte-identical to per-block mini::encrypt).
+    #[inline(never)]
+    fn encrypt_batch(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+        let t = key;
+        let n = blocks.len();
+        debug_assert!(n <= MINI_BATCH_BLOCKS);
+        let ph = BatchPhases::new(t, start_idx, n);
+        for (i, block) in blocks.iter_mut().enumerate() {
+            let (lo, hi) = staffs(block);
+            for j in 0..64 {
+                lo[j] ^= t.white_in_lo[j] ^ ph.lo[i][j];
+                hi[j] ^= t.white_in_hi[j] ^ ph.hi[i][j];
+            }
+        }
+        let mut kdf = Kdf::new(&key.seed_key, &key.seed_nonce);
+        for _ in 0..NR {
+            let rd = read_round(&mut kdf, false);
+            for (i, block) in blocks.iter_mut().enumerate() {
+                let (lo, hi) = staffs(block);
+                portable::aes_staff(lo, &rd.rk_lo, &ph.lo[i]);
+                *lo = portable::apply_perm64(lo, &rd.perm_lo);
+                portable::counterpoint_mix(lo, hi, &rd.h0, 13);
+
+                portable::aes_staff(hi, &rd.rk_hi, &ph.hi[i]);
+                *hi = portable::apply_perm64(hi, &rd.perm_hi);
+                portable::counterpoint_mix(hi, lo, &rd.h1, 19);
+            }
+        }
+        for (i, block) in blocks.iter_mut().enumerate() {
+            let (lo, hi) = staffs(block);
+            for j in 0..64 {
+                lo[j] ^= t.white_out_lo[j] ^ ph.lo[i][j];
+                hi[j] ^= t.white_out_hi[j] ^ ph.hi[i][j];
+            }
+        }
+    }
+
+    /// Round-outer batched decryption: the round-start snapshots are built ONCE per batch.
+    #[inline(never)]
+    fn decrypt_batch(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+        let t = key;
+        let n = blocks.len();
+        debug_assert!(n <= MINI_BATCH_BLOCKS);
+        let ph = BatchPhases::new(t, start_idx, n);
+        for (i, block) in blocks.iter_mut().enumerate() {
+            let (lo, hi) = staffs(block);
+            for j in 0..64 {
+                lo[j] ^= t.white_out_lo[j] ^ ph.lo[i][j];
+                hi[j] ^= t.white_out_hi[j] ^ ph.hi[i][j];
+            }
+        }
+        let starts = RoundStarts::new(&key.seed_key, &key.seed_nonce);
+        for r in (0..NR).rev() {
+            let rd = starts.round(r, true);
+            for (i, block) in blocks.iter_mut().enumerate() {
+                let (lo, hi) = staffs(block);
+                portable::counterpoint_mix(hi, lo, &rd.h1, 19);
+                *hi = portable::apply_perm64(hi, &rd.perm_hi);
+                portable::aes_staff_inv(hi, &rd.rk_hi, &ph.hi[i]);
+
+                portable::counterpoint_mix(lo, hi, &rd.h0, 13);
+                *lo = portable::apply_perm64(lo, &rd.perm_lo);
+                portable::aes_staff_inv(lo, &rd.rk_lo, &ph.lo[i]);
+            }
+        }
+        for (i, block) in blocks.iter_mut().enumerate() {
+            let (lo, hi) = staffs(block);
+            for j in 0..64 {
+                lo[j] ^= t.white_in_lo[j] ^ ph.lo[i][j];
+                hi[j] ^= t.white_in_hi[j] ^ ph.hi[i][j];
+            }
+        }
+    }
+
+    /// Encrypt `blocks` in place with the batched mini path (chunks of MINI_BATCH_BLOCKS).
+    pub(super) fn encrypt_blocks(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+        let mut off = 0usize;
+        while off < blocks.len() {
+            let n = (blocks.len() - off).min(MINI_BATCH_BLOCKS);
+            encrypt_batch(key, &mut blocks[off..off + n], start_idx.wrapping_add(off as u64));
+            off += n;
+        }
+    }
+
+    /// Decrypt `blocks` in place with the batched mini path (chunks of MINI_BATCH_BLOCKS).
+    pub(super) fn decrypt_blocks(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
+        let mut off = 0usize;
+        while off < blocks.len() {
+            let n = (blocks.len() - off).min(MINI_BATCH_BLOCKS);
+            decrypt_batch(key, &mut blocks[off..off + n], start_idx.wrapping_add(off as u64));
+            off += n;
+        }
     }
 
     fn expand_phase(t: &N6Key, idx: u64) -> ([u8; 64], [u8; 64]) {
