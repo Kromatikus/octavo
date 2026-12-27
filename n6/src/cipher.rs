@@ -16,9 +16,9 @@
 //! Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
 use crate::sha256::Sha256;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
 use crate::x86;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
 use crate::arm;
 
 use core::sync::atomic::{compiler_fence, Ordering};
@@ -266,17 +266,36 @@ fn compose_perm64(vperm: &[u8; 64], voice_shift: usize) -> ([u8; 64], [u8; 64]) 
 
 /// N6 key schedule output. All key material is wiped when dropped.
 pub struct N6Key {
+    /// Compact mode: only the 32-byte key, 16-byte nonce and the small schedule tail
+    /// (whitening, phase seeds and lane masks) are stored; per-round material is
+    /// regenerated on the fly (byte-identical schedule).
+    #[cfg(feature = "compact")]
+    seed_key: [u8; KEY_LEN],
+    #[cfg(feature = "compact")]
+    seed_nonce: [u8; NONCE_LEN],
+    #[cfg(not(feature = "compact"))]
     pub(crate) rk_lo: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) rk_hi: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) h0: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) h1: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) vperm_lo: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) vperm_lo_inv: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) vperm_hi: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) vperm_hi_inv: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) perm64_lo: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) perm64_lo_inv: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) perm64_hi: [[u8; 64]; NR],
+    #[cfg(not(feature = "compact"))]
     pub(crate) perm64_hi_inv: [[u8; 64]; NR],
     pub(crate) white_in_lo: [u8; 64],
     pub(crate) white_in_hi: [u8; 64],
@@ -291,6 +310,24 @@ pub struct N6Key {
 impl N6Key {
     /// Derive an N6 key schedule from a 32-byte key and 16-byte nonce/tweak.
     pub fn new(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Self {
+        #[cfg(feature = "compact")]
+        {
+            let t = compact::load_tail(key, nonce);
+            N6Key {
+                seed_key: *key,
+                seed_nonce: *nonce,
+                white_in_lo: t.white_in_lo,
+                white_in_hi: t.white_in_hi,
+                white_out_lo: t.white_out_lo,
+                white_out_hi: t.white_out_hi,
+                phase_seed0: t.phase_seed0,
+                phase_seed1: t.phase_seed1,
+                phase_lane_mask_lo: t.mask_lo,
+                phase_lane_mask_hi: t.mask_hi,
+            }
+        }
+        #[cfg(not(feature = "compact"))]
+        {
         let mut kdf = Kdf::new(key, nonce);
         let mut k = N6Key {
             rk_lo: [[0; 64]; NR],
@@ -356,11 +393,41 @@ impl N6Key {
         kdf.fill(&mut k.phase_lane_mask_lo);
         kdf.fill(&mut k.phase_lane_mask_hi);
         k
+        }
     }
 
     /// True if every byte of key material is zero (used by the zeroization smoke test).
     #[doc(hidden)]
     pub fn is_wiped(&self) -> bool {
+        #[cfg(feature = "compact")]
+        {
+            let mut acc = 0u8;
+            let tail: [&[u8]; 6] = [
+                &self.white_in_lo,
+                &self.white_in_hi,
+                &self.white_out_lo,
+                &self.white_out_hi,
+                &self.phase_lane_mask_lo,
+                &self.phase_lane_mask_hi,
+            ];
+            for b in self.seed_key.iter().chain(self.seed_nonce.iter()).chain(tail.iter().flat_map(|t| t.iter())) {
+                acc |= unsafe { core::ptr::read_volatile(b) };
+            }
+            // SAFETY: u64 fields are valid and aligned.
+            unsafe {
+                acc |= core::ptr::read_volatile(&self.phase_seed0) as u8;
+                acc |= (core::ptr::read_volatile(&self.phase_seed0) >> 8) as u8;
+                acc |= core::ptr::read_volatile(&self.phase_seed1) as u8;
+                acc |= (core::ptr::read_volatile(&self.phase_seed1) >> 8) as u8;
+            }
+            let seeds = self.phase_seed0 | self.phase_seed1;
+            if seeds != 0 {
+                acc |= 1;
+            }
+            acc == 0
+        }
+        #[cfg(not(feature = "compact"))]
+        {
         let mut acc = 0u8;
         let mut check = |s: &[u8]| {
             for &b in s {
@@ -391,10 +458,30 @@ impl N6Key {
         check(&self.phase_seed0.to_le_bytes());
         check(&self.phase_seed1.to_le_bytes());
         acc == 0
+        }
     }
 
     /// Wipe all key material (also done automatically on drop).
     pub fn zeroize(&mut self) {
+        #[cfg(feature = "compact")]
+        {
+            wipe(&mut self.seed_key);
+            wipe(&mut self.seed_nonce);
+            wipe(&mut self.white_in_lo);
+            wipe(&mut self.white_in_hi);
+            wipe(&mut self.white_out_lo);
+            wipe(&mut self.white_out_hi);
+            wipe(&mut self.phase_lane_mask_lo);
+            wipe(&mut self.phase_lane_mask_hi);
+            // SAFETY: u64 fields are valid and aligned.
+            unsafe {
+                core::ptr::write_volatile(&mut self.phase_seed0, 0);
+                core::ptr::write_volatile(&mut self.phase_seed1, 0);
+            }
+            compiler_fence(Ordering::SeqCst);
+        }
+        #[cfg(not(feature = "compact"))]
+        {
         for r in 0..NR {
             wipe(&mut self.rk_lo[r]);
             wipe(&mut self.rk_hi[r]);
@@ -421,6 +508,7 @@ impl N6Key {
             core::ptr::write_volatile(&mut self.phase_seed1, 0);
         }
         compiler_fence(Ordering::SeqCst);
+        }
     }
 
     /// Encrypt `blocks` in place. Block `i` uses index `start_idx.wrapping_add(i as u64)`.
@@ -433,30 +521,30 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     arm::neon::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "compact"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
         }
@@ -472,30 +560,30 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     arm::neon::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "compact"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
         }
@@ -518,15 +606,18 @@ impl N6Key {
             return;
         }
         match backend.resolve() {
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
             Backend::Avx512Orch => unsafe {
                 x86::avx512::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
             Backend::Avx2Aesni => unsafe {
                 x86::avx2::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
             resolved => {
+                #[cfg(feature = "compact")]
+                const BATCH: usize = 1; // single 128-byte block buffer on tiny chips
+                #[cfg(not(feature = "compact"))]
                 const BATCH: usize = 64;
                 let mut ks = [[0u8; BLOCK_LEN]; BATCH];
                 let mut offset = 0usize;
@@ -584,7 +675,14 @@ impl N6Key {
 
     /// 128-bit fluidity phase for a block index (portable reference).
     pub fn phase(&self, idx: u64) -> [u8; 16] {
-        scalar_phase_128_portable(self.phase_seed0, self.phase_seed1, idx)
+        #[cfg(feature = "compact")]
+        {
+            scalar_phase_128_portable(self.phase_seed0, self.phase_seed1, idx)
+        }
+        #[cfg(not(feature = "compact"))]
+        {
+            scalar_phase_128_portable(self.phase_seed0, self.phase_seed1, idx)
+        }
     }
 }
 
@@ -918,7 +1016,7 @@ pub mod portable {
     use super::*;
 
     #[inline]
-    fn apply_perm64(src: &[u8; 64], idx: &[u8; 64]) -> [u8; 64] {
+    pub(super) fn apply_perm64(src: &[u8; 64], idx: &[u8; 64]) -> [u8; 64] {
         let mut out = [0u8; 64];
         for i in 0..64 {
             out[i] = src[idx[i] as usize];
@@ -927,7 +1025,7 @@ pub mod portable {
     }
 
     #[inline]
-    fn aes_staff(staff: &mut [u8; 64], rk: &[u8; 64], ph: &[u8; 64]) {
+    pub(super) fn aes_staff(staff: &mut [u8; 64], rk: &[u8; 64], ph: &[u8; 64]) {
         for v in 0..4 {
             let s: [u8; 16] = staff[v * 16..(v + 1) * 16].try_into().unwrap();
             let mut k = [0u8; 16];
@@ -939,7 +1037,7 @@ pub mod portable {
     }
 
     #[inline]
-    fn aes_staff_inv(staff: &mut [u8; 64], rk: &[u8; 64], ph: &[u8; 64]) {
+    pub(super) fn aes_staff_inv(staff: &mut [u8; 64], rk: &[u8; 64], ph: &[u8; 64]) {
         for v in 0..4 {
             let s: [u8; 16] = staff[v * 16..(v + 1) * 16].try_into().unwrap();
             let mut k = [0u8; 16];
@@ -952,7 +1050,7 @@ pub mod portable {
 
     /// dst ^= ((clmul(src_lo, h_lo) ^ clmul(src_hi, h_hi)) +_u64 rotl64(src)) per 128-bit voice.
     #[inline]
-    fn counterpoint_mix(dst: &mut [u8; 64], src: &[u8; 64], h: &[u8; 64], rot: u32) {
+    pub(super) fn counterpoint_mix(dst: &mut [u8; 64], src: &[u8; 64], h: &[u8; 64], rot: u32) {
         for v in 0..4 {
             let b = v * 16;
             let g = |x: &[u8; 64], o: usize| u64::from_le_bytes(x[b + o..b + o + 8].try_into().unwrap());
@@ -968,6 +1066,7 @@ pub mod portable {
         }
     }
 
+    #[cfg(not(feature = "compact"))]
     pub(crate) fn expand_phase(key: &N6Key, idx: u64) -> ([u8; 64], [u8; 64]) {
         let p16 = scalar_phase_128_portable(key.phase_seed0, key.phase_seed1, idx);
         let mut plo = [0u8; 64];
@@ -982,6 +1081,12 @@ pub mod portable {
     }
 
     pub fn encrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
+        #[cfg(feature = "compact")]
+        {
+            super::compact::encrypt(key, block, idx, rounds);
+        }
+        #[cfg(not(feature = "compact"))]
+        {
         let (plo, phi) = expand_phase(key, idx);
         let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
         let mut hi: [u8; 64] = block[64..128].try_into().unwrap();
@@ -1006,9 +1111,16 @@ pub mod portable {
         }
         block[0..64].copy_from_slice(&lo);
         block[64..128].copy_from_slice(&hi);
+        }
     }
 
     pub fn decrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
+        #[cfg(feature = "compact")]
+        {
+            super::compact::decrypt(key, block, idx, rounds);
+        }
+        #[cfg(not(feature = "compact"))]
+        {
         let (plo, phi) = expand_phase(key, idx);
         let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
         let mut hi: [u8; 64] = block[64..128].try_into().unwrap();
@@ -1033,6 +1145,7 @@ pub mod portable {
         }
         block[0..64].copy_from_slice(&lo);
         block[64..128].copy_from_slice(&hi);
+        }
     }
 }
 
@@ -1297,7 +1410,22 @@ mod tests {
     fn key_schedule_bijective_bridges_and_harmonics() {
         for k in sample_keys() {
             for r in 0..NR {
-                for p in [&k.perm64_lo[r], &k.perm64_hi[r]] {
+                #[cfg(feature = "compact")]
+                let (plo_, phi_, plo_inv, phi_inv, h0_, h1_) = {
+                    let fwd = compact::round_at(&k.seed_key, &k.seed_nonce, r, false);
+                    let inv = compact::round_at(&k.seed_key, &k.seed_nonce, r, true);
+                    (fwd.perm_lo, fwd.perm_hi, inv.perm_lo, inv.perm_hi, fwd.h0, fwd.h1)
+                };
+                #[cfg(not(feature = "compact"))]
+                let (plo_, phi_, plo_inv, phi_inv, h0_, h1_) = (
+                    k.perm64_lo[r],
+                    k.perm64_hi[r],
+                    k.perm64_lo_inv[r],
+                    k.perm64_hi_inv[r],
+                    k.h0[r],
+                    k.h1[r],
+                );
+                for p in [&plo_, &phi_] {
                     let mut seen = [false; 64];
                     for &x in p.iter() {
                         assert!((x as usize) < 64 && !seen[x as usize]);
@@ -1305,10 +1433,10 @@ mod tests {
                     }
                 }
                 for i in 0..64 {
-                    assert_eq!(k.perm64_lo[r][k.perm64_lo_inv[r][i] as usize], i as u8);
-                    assert_eq!(k.perm64_hi[r][k.perm64_hi_inv[r][i] as usize], i as u8);
+                    assert_eq!(plo_[plo_inv[i] as usize], i as u8);
+                    assert_eq!(phi_[phi_inv[i] as usize], i as u8);
                 }
-                for h in [&k.h0[r], &k.h1[r]] {
+                for h in [&h0_, &h1_] {
                     for q in 0..8 {
                         assert_eq!(h[q * 8] & 1, 1);
                         assert_eq!(h[q * 8 + 7] & 0x80, 0x80);
@@ -1324,5 +1452,272 @@ mod tests {
         a.encrypt_block(&mut x, 0);
         b.encrypt_block(&mut y, 0);
         assert_ne!(x, y);
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Compact (low-RAM) key schedule: round material is regenerated on the fly from the
+// stored 32-byte key + 16-byte nonce instead of being cached (opt-in feature "compact").
+// ---------------------------------------------------------------------------------------------
+#[cfg(feature = "compact")]
+mod compact {
+    use super::*;
+
+    /// Tail of the key schedule (everything after the 16 rounds).
+    pub(super) struct Tail {
+        pub white_in_lo: [u8; 64],
+        pub white_in_hi: [u8; 64],
+        pub white_out_lo: [u8; 64],
+        pub white_out_hi: [u8; 64],
+        pub phase_seed0: u64,
+        pub phase_seed1: u64,
+        pub mask_lo: [u8; 64],
+        pub mask_hi: [u8; 64],
+    }
+
+    impl Drop for Tail {
+        fn drop(&mut self) {
+            wipe(&mut self.white_in_lo);
+            wipe(&mut self.white_in_hi);
+            wipe(&mut self.white_out_lo);
+            wipe(&mut self.white_out_hi);
+            wipe(&mut self.mask_lo);
+            wipe(&mut self.mask_hi);
+            // SAFETY: u64 fields are valid and aligned.
+            unsafe {
+                core::ptr::write_volatile(&mut self.phase_seed0, 0);
+                core::ptr::write_volatile(&mut self.phase_seed1, 0);
+            }
+            compiler_fence(Ordering::SeqCst);
+        }
+    }
+
+    /// One round of key material (384 bytes on the stack).
+    pub(super) struct Round {
+        pub rk_lo: [u8; 64],
+        pub rk_hi: [u8; 64],
+        pub h0: [u8; 64],
+        pub h1: [u8; 64],
+        /// Forward composed permutation (encrypt) or its inverse (decrypt).
+        pub perm_lo: [u8; 64],
+        pub perm_hi: [u8; 64],
+    }
+
+    impl Drop for Round {
+        fn drop(&mut self) {
+            wipe(&mut self.rk_lo);
+            wipe(&mut self.rk_hi);
+            wipe(&mut self.h0);
+            wipe(&mut self.h1);
+            wipe(&mut self.perm_lo);
+            wipe(&mut self.perm_hi);
+        }
+    }
+
+    /// The KDF stream interleaves the voices: for each voice, the lo permutation
+    /// comes first, then the hi permutation (same order as the expanded N6Key::new).
+    fn read_voice_perms(kdf: &mut Kdf, lo: &mut [u8; 64], hi: &mut [u8; 64]) {
+        for v in 0..4 {
+            let mut p = gen_voice_perm(kdf);
+            lo[v * 16..(v + 1) * 16].copy_from_slice(&p);
+            wipe(&mut p);
+            let mut q = gen_voice_perm(kdf);
+            hi[v * 16..(v + 1) * 16].copy_from_slice(&q);
+            wipe(&mut q);
+        }
+    }
+
+    /// Consume one round from the KDF stream without keeping it.
+    fn skip_round(kdf: &mut Kdf) {
+        let mut scratch = [0u8; 64];
+        for _ in 0..4 {
+            kdf.fill(&mut scratch);
+        }
+        wipe(&mut scratch);
+        for _ in 0..8 {
+            let mut p = gen_voice_perm(kdf);
+            wipe(&mut p);
+        }
+    }
+
+    /// Read the next round from the KDF stream (same order as N6Key::new).
+    #[inline(never)]
+    fn read_round(kdf: &mut Kdf, inverse: bool) -> Round {
+        let mut rd = Round {
+            rk_lo: [0; 64],
+            rk_hi: [0; 64],
+            h0: [0; 64],
+            h1: [0; 64],
+            perm_lo: [0; 64],
+            perm_hi: [0; 64],
+        };
+        kdf.fill(&mut rd.rk_lo);
+        kdf.fill(&mut rd.rk_hi);
+        kdf.fill(&mut rd.h0);
+        kdf.fill(&mut rd.h1);
+        for q in 0..8 {
+            rd.h0[q * 8] |= 1;
+            rd.h0[q * 8 + 7] |= 0x80;
+            rd.h1[q * 8] |= 1;
+            rd.h1[q * 8 + 7] |= 0x80;
+        }
+        let mut vperm_lo = [0u8; 64];
+        let mut vperm_hi = [0u8; 64];
+        read_voice_perms(kdf, &mut vperm_lo, &mut vperm_hi);
+        let (a, ai) = compose_perm64(&vperm_lo, 1);
+        rd.perm_lo = if inverse { ai } else { a };
+        let (b, bi) = compose_perm64(&vperm_hi, 3);
+        rd.perm_hi = if inverse { bi } else { b };
+        wipe(&mut vperm_lo);
+        wipe(&mut vperm_hi);
+        rd
+    }
+
+    #[inline(never)]
+    pub(super) fn load_tail(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Tail {
+        let mut kdf = Kdf::new(key, nonce);
+        for _ in 0..NR {
+            skip_round(&mut kdf);
+        }
+        let mut t = Tail {
+            white_in_lo: [0; 64],
+            white_in_hi: [0; 64],
+            white_out_lo: [0; 64],
+            white_out_hi: [0; 64],
+            phase_seed0: 0,
+            phase_seed1: 0,
+            mask_lo: [0; 64],
+            mask_hi: [0; 64],
+        };
+        kdf.fill(&mut t.white_in_lo);
+        kdf.fill(&mut t.white_in_hi);
+        kdf.fill(&mut t.white_out_lo);
+        kdf.fill(&mut t.white_out_hi);
+        t.phase_seed0 = kdf.next_u64();
+        t.phase_seed1 = kdf.next_u64();
+        kdf.fill(&mut t.mask_lo);
+        kdf.fill(&mut t.mask_hi);
+        t
+    }
+
+    /// Snapshots of the KDF stream position at the start of each round (~1.5 KiB stack),
+    /// so reverse-order decryption regenerates each round in one step.
+    pub(super) struct RoundStarts {
+        snaps: [Kdf; NR],
+    }
+
+    impl RoundStarts {
+        #[inline(never)]
+        pub(super) fn new(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Self {
+            let mut kdf = Kdf::new(key, nonce);
+            let mut snaps: [Kdf; NR] = core::array::from_fn(|_| kdf.snapshot());
+            for r in 0..NR {
+                snaps[r] = kdf.snapshot();
+                skip_round(&mut kdf);
+            }
+            Self { snaps }
+        }
+
+        #[inline(never)]
+        pub(super) fn round(&self, r: usize, inverse: bool) -> Round {
+            let mut kdf = self.snaps[r].snapshot();
+            read_round(&mut kdf, inverse)
+        }
+    }
+
+    /// Regenerate round r (used for reverse-order decryption and tests).
+    #[inline(never)]
+    #[cfg(all(test, feature = "std"))]
+    pub(super) fn round_at(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN], r: usize, inverse: bool) -> Round {
+        let mut kdf = Kdf::new(key, nonce);
+        for _ in 0..r {
+            skip_round(&mut kdf);
+        }
+        read_round(&mut kdf, inverse)
+    }
+
+    fn expand_phase(t: &N6Key, idx: u64) -> ([u8; 64], [u8; 64]) {
+        let p16 = scalar_phase_128_portable(t.phase_seed0, t.phase_seed1, idx);
+        let mut plo = [0u8; 64];
+        let mut phi = [0u8; 64];
+        for v in 0..4 {
+            for i in 0..16 {
+                plo[v * 16 + i] = p16[i] ^ t.phase_lane_mask_lo[v * 16 + i];
+                phi[v * 16 + i] = p16[i] ^ t.phase_lane_mask_hi[v * 16 + i];
+            }
+        }
+        (plo, phi)
+    }
+
+    #[inline(never)]
+    pub(super) fn encrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
+        let t = key;
+        let (plo, phi) = expand_phase(t, idx);
+        let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
+        let mut hi: [u8; 64] = block[64..128].try_into().unwrap();
+        for i in 0..64 {
+            lo[i] ^= t.white_in_lo[i] ^ plo[i];
+            hi[i] ^= t.white_in_hi[i] ^ phi[i];
+        }
+        let mut kdf = Kdf::new(&key.seed_key, &key.seed_nonce);
+        for _ in 0..rounds {
+            let rd = read_round(&mut kdf, false);
+            portable::aes_staff(&mut lo, &rd.rk_lo, &plo);
+            lo = portable::apply_perm64(&lo, &rd.perm_lo);
+            portable::counterpoint_mix(&mut lo, &hi, &rd.h0, 13);
+
+            portable::aes_staff(&mut hi, &rd.rk_hi, &phi);
+            hi = portable::apply_perm64(&hi, &rd.perm_hi);
+            portable::counterpoint_mix(&mut hi, &lo, &rd.h1, 19);
+        }
+        if rounds == NR {
+            for i in 0..64 {
+                lo[i] ^= t.white_out_lo[i] ^ plo[i];
+                hi[i] ^= t.white_out_hi[i] ^ phi[i];
+            }
+        }
+        block[0..64].copy_from_slice(&lo);
+        block[64..128].copy_from_slice(&hi);
+    }
+
+    #[inline(never)]
+    pub(super) fn decrypt(key: &N6Key, block: &mut [u8; BLOCK_LEN], idx: u64, rounds: usize) {
+        let t = key;
+        let (plo, phi) = expand_phase(t, idx);
+        let mut lo: [u8; 64] = block[0..64].try_into().unwrap();
+        let mut hi: [u8; 64] = block[64..128].try_into().unwrap();
+        if rounds == NR {
+            for i in 0..64 {
+                lo[i] ^= t.white_out_lo[i] ^ plo[i];
+                hi[i] ^= t.white_out_hi[i] ^ phi[i];
+            }
+        }
+        let starts = RoundStarts::new(&key.seed_key, &key.seed_nonce);
+        for r in (0..rounds).rev() {
+            let rd = starts.round(r, true);
+            portable::counterpoint_mix(&mut hi, &lo, &rd.h1, 19);
+            hi = portable::apply_perm64(&hi, &rd.perm_hi);
+            portable::aes_staff_inv(&mut hi, &rd.rk_hi, &phi);
+
+            portable::counterpoint_mix(&mut lo, &hi, &rd.h0, 13);
+            lo = portable::apply_perm64(&lo, &rd.perm_lo);
+            portable::aes_staff_inv(&mut lo, &rd.rk_lo, &plo);
+        }
+        for i in 0..64 {
+            lo[i] ^= t.white_in_lo[i] ^ plo[i];
+            hi[i] ^= t.white_in_hi[i] ^ phi[i];
+        }
+        block[0..64].copy_from_slice(&lo);
+        block[64..128].copy_from_slice(&hi);
+    }
+
+}
+
+#[cfg(feature = "compact")]
+impl Kdf {
+    /// Snapshot of the expander position (compact decryption regenerates rounds in reverse).
+    fn snapshot(&self) -> Kdf {
+        Kdf { key: self.key, nonce: self.nonce, ctr: self.ctr, block: self.block, pos: self.pos }
     }
 }

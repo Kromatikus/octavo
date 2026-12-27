@@ -9,6 +9,10 @@ description = "Octavo N6 — 1024-bit Treble/Bass counterpoint + CRC32 fluidity 
 [features]
 default = ["std"]
 std = []
+# Opt-in low-RAM mode: N6Key stores only key+nonce and N6Aead only the master key;
+# round keys are regenerated on the fly and CTR uses a single 128-byte block buffer.
+# Byte-identical output; portable backend only. Works with or without `std`.
+compact = []
 
 [[bin]]
 name = "octavo-n6"

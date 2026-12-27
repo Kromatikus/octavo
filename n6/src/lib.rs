@@ -36,9 +36,9 @@ pub mod stream;
 // there (even with `-C target-feature=+sse2`, because of its soft-float ABI), so only
 // compile them when SSE2 is enabled for the target and the OS is not `none` (always
 // true on x86_64-unknown-linux-gnu). Otherwise the Portable backend is used.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"), not(feature = "compact")))]
 mod x86;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "compact")))]
 mod arm;
 
 pub use crate::cipher::{Backend, N6Key, BLOCK_LEN, DOMAIN, KEY_LEN, NONCE_LEN, NR};
