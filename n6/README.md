@@ -170,7 +170,9 @@ cargo build --release --manifest-path n6/Cargo.toml --no-default-features --feat
 
 - `N6Key` stores only the 32-byte key, 16-byte nonce and a small schedule tail; per-round
   material is regenerated on the fly. `N6Aead` stores only the 32-byte master key and
-  re-derives its three N6 sub-keys per operation. CTR uses a single 128-byte block buffer.
+  re-derives its three N6 sub-keys per operation. On `open`, the `EN` sub-key is derived
+  once per call and reused across 8 KiB tiles. CTR derives each round's key material once
+  per batch of up to 8 blocks (round-outer batching) and uses an 8-block (1 KiB) keystream buffer.
 - The wire format and the frozen KATs are identical to the default build, so Octavo Mini
   output interoperates byte for byte with standard N6.
 - Zero external dependencies. The portable backend is used.
@@ -182,7 +184,7 @@ Measured on QEMU with `opt-level = "z"`; every run returned `RESULT == 0` (all f
 |---|---|---|
 | `N6Aead` | 38,064 B | **32 B** |
 | `N6Key` | 12,688 B | **448 B** |
-| `Polyval` | 33 B | 33 B |
+| `Polyval` | 296 B | 296 B |
 | `Sha256` | 112 B | 112 B |
 
 | Target | Operation | Flash | Peak stack |
@@ -193,6 +195,21 @@ Measured on QEMU with `opt-level = "z"`; every run returned `RESULT == 0` (all f
 | Cortex-M4 (`thumbv7em-none-eabi`) | `seal` | 14,463 B | 4,056 B |
 | Cortex-M4 (`thumbv7em-none-eabi`) | `open` | 17,138 B | 4,112 B |
 | Cortex-M4 (`thumbv7em-none-eabi`) | full KAT smoke test | 20,043 B | 7,592 B |
+
+### Octavo Mini speed-ups (`n6-v1.1.1`)
+
+`n6-v1.1.1` speeds up Octavo Mini without changing any output; it stays byte-for-byte
+compatible with standard N6 and the frozen KATs.
+
+- **8-block round-outer batching.** Mini `seal`/`open` are about **1.5–1.8× faster** on
+  1–16 KiB packets than in `n6-v1.1.0` (portable backend, about 0.5 → 0.9 MB/s at 16 KiB).
+- **Hoisted `EN` sub-key.** Mini `open` derives the `EN` sub-key once per call instead of
+  once per 8 KiB tile.
+- **256-byte portable POLYVAL nibble table.** Standalone portable POLYVAL is about
+  **1.85× faster** (about 57 → 106 MB/s). `Polyval` grows from 33 B to 296 B; the table is
+  zeroized on drop. This applies to the portable backend in every build, not only `mini`.
+- **RAM.** On Cortex-M0+ (QEMU, `opt-level = "z"`), Mini `seal`/`open` use about
+  **5.5–6.1 KB** of total RAM, so Octavo Mini still fits a **16 KB RAM / 32 KB Flash** part.
 
 The smallest microcontroller class Octavo Mini fits comfortably is a **Cortex-M0+ with
 32 KB Flash and 16 KB RAM**. An 8 KB RAM part is too tight once firmware shares the stack.
