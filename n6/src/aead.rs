@@ -256,12 +256,20 @@ impl N6Aead {
 
         pv.update_padded(aad);
 
+        // Octavo Mini: derive the EN sub-key once per call (not once per 8 KiB tile).
+        // `k_enc` is zeroized by `N6Key::drop` when this function returns.
+        #[cfg(feature = "mini")]
+        let k_enc = (!ciphertext.is_empty()).then(|| self.sub_key(b"EN", EN_NONCE));
+
         let mut offset = 0usize;
         let mut blk_idx = 0u64;
         while offset < ciphertext.len() {
             let end = (offset + DECRYPT_TILE_BYTES).min(ciphertext.len());
             #[cfg(feature = "mini")]
-            self.sub_key(b"EN", EN_NONCE).ctr_xor_copy(
+            k_enc
+                .as_ref()
+                .expect("EN sub-key derived for non-empty ciphertext")
+                .ctr_xor_copy(
                 nonce,
                 tag,
                 blk_idx,

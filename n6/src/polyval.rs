@@ -188,6 +188,7 @@ pub(crate) fn reduce(v0: u64, mut v1: u64, mut v2: u64, mut v3: u64) -> (u64, u6
     (v2, v3)
 }
 
+#[cfg(test)]
 /// Constant-time 64x64 -> 128-bit carry-less multiplication (no secret-dependent branches).
 #[inline(always)]
 fn clmul64_ct(a: u64, b: u64) -> (u64, u64) {
@@ -206,6 +207,7 @@ fn clmul64_ct(a: u64, b: u64) -> (u64, u64) {
     (lo, hi)
 }
 
+#[cfg(test)]
 /// Portable constant-time POLYVAL dot product: a * b * x^-128 mod P.
 #[inline]
 fn dot_portable(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
@@ -214,6 +216,100 @@ fn dot_portable(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
     let (m0a, m1a) = clmul64_ct(a.0, b.1);
     let (m0b, m1b) = clmul64_ct(a.1, b.0);
     reduce(l0, l1 ^ m0a ^ m0b, h0 ^ m1a ^ m1b, h1)
+}
+
+/// 4-bit (nibble) Shoup table for portable POLYVAL: 16 entries x 16 bytes = 256 bytes.
+type NibbleTable = [(u64, u64); 16];
+
+/// Multiply a field element by x modulo P(x) = x^128 + x^127 + x^126 + x^121 + 1.
+#[inline(always)]
+fn mul_x(v: (u64, u64)) -> (u64, u64) {
+    let carry = v.1 >> 63;
+    let lo = (v.0 << 1) ^ carry;
+    let hi = (v.1 << 1) | (v.0 >> 63);
+    // carry * x^128 = carry * (x^127 + x^126 + x^121 + 1)
+    let hi = hi ^ (carry << 63) ^ (carry << 62) ^ (carry << 57);
+    (lo, hi)
+}
+
+/// Multiply a field element by x^4 modulo P (four multiplications by x).
+#[inline(always)]
+fn mul_x4(v: (u64, u64)) -> (u64, u64) {
+    let ov = v.1 >> 60; // 4 bits shifted out
+    let mut lo = v.0 << 4;
+    let mut hi = (v.1 << 4) | (v.0 >> 60);
+    // Each overflow bit i contributes x^(128+i) mod P (derived from x^128 = x^127+x^126+x^121+1):
+    //   i=0: bits 0, 121, 126, 127
+    //   i=1: bits 0, 1, 121, 122, 126
+    //   i=2: bits 1, 2, 122, 123, 127
+    //   i=3: bits 0, 2, 3, 121, 123, 124, 126, 127
+    let o0 = ov & 1;
+    let o1 = (ov >> 1) & 1;
+    let o2 = (ov >> 2) & 1;
+    let o3 = (ov >> 3) & 1;
+    lo ^= o0 ^ o1 ^ (o1 << 1) ^ (o2 << 1) ^ (o2 << 2) ^ o3 ^ (o3 << 2) ^ (o3 << 3);
+    hi ^= ((o0 ^ o1 ^ o3) << 57)
+        ^ ((o1 ^ o2) << 58)
+        ^ ((o2 ^ o3) << 59)
+        ^ (o3 << 60)
+        ^ ((o0 ^ o1 ^ o3) << 62)
+        ^ ((o0 ^ o2 ^ o3) << 63);
+    (lo, hi)
+}
+
+/// Build the nibble table T[n] = n * H * x^-128 (the POLYVAL dot of n and H), using only
+/// shifts and XORs: T[1] = H * x^-128 via reduce, T[2], T[4], T[8] by mul_x, the rest by XOR.
+fn build_nibble_table(h: (u64, u64)) -> NibbleTable {
+    let mut t = [(0u64, 0u64); 16];
+    t[1] = reduce(h.0, h.1, 0, 0);
+    t[2] = mul_x(t[1]);
+    t[4] = mul_x(t[2]);
+    t[8] = mul_x(t[4]);
+    let mut i = 3usize;
+    while i < 16 {
+        if i & (i - 1) != 0 {
+            let low = i & i.wrapping_neg();
+            t[i] = (t[i ^ low].0 ^ t[low].0, t[i ^ low].1 ^ t[low].1);
+        }
+        i += 1;
+    }
+    t
+}
+
+/// Portable POLYVAL dot product a * H * x^-128 using the 256-byte nibble table.
+///
+/// Horner from the most significant nibble: acc = acc * x^4 + T[nibble].
+/// The table index is a nibble of secret data. On microcontrollers without a data
+/// cache (Cortex-M0+/M4) a table load takes the same time at every address; on
+/// desktop CPUs with caches the lookup is not guaranteed cache-timing safe, but
+/// there the SIMD backends (PCLMULQDQ / VPCLMULQDQ / PMULL) are selected by default.
+#[inline]
+fn dot_nibble(a: (u64, u64), t: &NibbleTable) -> (u64, u64) {
+    let mut acc = (0u64, 0u64);
+    let mut k = 32usize;
+    while k > 0 {
+        k -= 1;
+        acc = mul_x4(acc);
+        let nib = if k >= 16 {
+            (a.1 >> (4 * (k - 16))) & 0xf
+        } else {
+            (a.0 >> (4 * k)) & 0xf
+        } as usize;
+        let e = t[nib];
+        acc = (acc.0 ^ e.0, acc.1 ^ e.1);
+    }
+    acc
+}
+
+#[inline(always)]
+fn wipe_table(t: &mut NibbleTable) {
+    for e in t.iter_mut() {
+        unsafe {
+            core::ptr::write_volatile(&mut e.0, 0);
+            core::ptr::write_volatile(&mut e.1, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
 }
 
 #[inline(always)]
@@ -233,19 +329,20 @@ fn store_le_u64x2(v: (u64, u64)) -> [u8; 16] {
 
 fn polyval_parts_portable(key: &[u8; 16], parts: &[&[u8]]) -> [u8; 16] {
     let mut h = load_le_u64x2(key);
+    let mut table = build_nibble_table(h);
     let mut y = (0u64, 0u64);
     for part in parts {
         let mut chunks = part.chunks_exact(16);
         for blk in &mut chunks {
             let x = load_le_u64x2(blk);
-            y = dot_portable((y.0 ^ x.0, y.1 ^ x.1), h);
+            y = dot_nibble((y.0 ^ x.0, y.1 ^ x.1), &table);
         }
         let rem = chunks.remainder();
         if !rem.is_empty() {
             let mut pad = [0u8; 16];
             pad[..rem.len()].copy_from_slice(rem);
             let x = load_le_u64x2(&pad);
-            y = dot_portable((y.0 ^ x.0, y.1 ^ x.1), h);
+            y = dot_nibble((y.0 ^ x.0, y.1 ^ x.1), &table);
             wipe_bytes(&mut pad);
         }
     }
@@ -255,6 +352,7 @@ fn polyval_parts_portable(key: &[u8; 16], parts: &[&[u8]]) -> [u8; 16] {
     y = (0, 0);
     let _ = (h, y);
     wipe_u64(&mut wipe);
+    wipe_table(&mut table);
     out
 }
 
@@ -290,6 +388,9 @@ pub fn polyval_parts_with_backend(
 pub struct Polyval {
     key: [u8; 16],
     state: [u8; 16],
+    /// Portable backend: 256-byte nibble table (built once in new_with_backend).
+    /// SIMD backends leave it zeroed.
+    table: NibbleTable,
     backend: PolyvalBackend,
 }
 
@@ -299,10 +400,17 @@ impl Polyval {
     }
 
     pub fn new_with_backend(key: &[u8; 16], backend: PolyvalBackend) -> Self {
+        let backend = backend.resolve();
+        let table = if backend == PolyvalBackend::Portable {
+            build_nibble_table(load_le_u64x2(key))
+        } else {
+            [(0u64, 0u64); 16]
+        };
         Self {
             key: *key,
             state: [0u8; 16],
-            backend: backend.resolve(),
+            table,
+            backend,
         }
     }
 
@@ -326,19 +434,18 @@ impl Polyval {
         }
         match self.backend {
             PolyvalBackend::Portable => {
-                let h = load_le_u64x2(&self.key);
                 let mut y = load_le_u64x2(&self.state);
                 let mut chunks = data.chunks_exact(16);
                 for blk in &mut chunks {
                     let x = load_le_u64x2(blk);
-                    y = dot_portable((y.0 ^ x.0, y.1 ^ x.1), h);
+                    y = dot_nibble((y.0 ^ x.0, y.1 ^ x.1), &self.table);
                 }
                 let rem = chunks.remainder();
                 if !rem.is_empty() {
                     let mut pad = [0u8; 16];
                     pad[..rem.len()].copy_from_slice(rem);
                     let x = load_le_u64x2(&pad);
-                    y = dot_portable((y.0 ^ x.0, y.1 ^ x.1), h);
+                    y = dot_nibble((y.0 ^ x.0, y.1 ^ x.1), &self.table);
                     wipe_bytes(&mut pad);
                 }
                 self.state = store_le_u64x2(y);
@@ -375,6 +482,7 @@ impl Drop for Polyval {
     fn drop(&mut self) {
         wipe_bytes(&mut self.key);
         wipe_bytes(&mut self.state);
+        wipe_table(&mut self.table);
     }
 }
 
@@ -687,6 +795,23 @@ mod tests {
             out[i] = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
         }
         out
+    }
+
+    #[test]
+    fn nibble_table_matches_bitserial_reference() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..2000 {
+            let h = (next(), next());
+            let a = (next(), next());
+            let table = build_nibble_table(h);
+            assert_eq!(dot_nibble(a, &table), dot_portable(a, h));
+        }
     }
 
     #[test]
