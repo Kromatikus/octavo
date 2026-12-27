@@ -6,9 +6,14 @@ description = "Octavo N6 — 1024-bit Treble/Bass counterpoint + CRC32 fluidity 
 
 [dependencies]
 
+[features]
+default = ["std"]
+std = []
+
 [[bin]]
 name = "octavo-n6"
 path = "src/main.rs"
+required-features = ["std"]
 
 [profile.release]
 opt-level = 3

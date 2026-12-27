@@ -16,7 +16,7 @@
 //! Homemade and not cryptanalyzed. For real secrets use AES-GCM-SIV, age, or libsodium.
 
 use crate::sha256::Sha256;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
 use crate::x86;
 #[cfg(target_arch = "aarch64")]
 use crate::arm;
@@ -56,12 +56,21 @@ impl Backend {
         match self {
             Backend::Portable => true,
             Backend::Avx2Aesni => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", feature = "std"))]
                 {
                     std::is_x86_feature_detected!("avx2")
                         && std::is_x86_feature_detected!("aes")
                         && std::is_x86_feature_detected!("pclmulqdq")
                         && std::is_x86_feature_detected!("sse4.2")
+                }
+                #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use SIMD only if enabled at compile time.
+                    cfg!(target_feature = "avx2")
+                        && cfg!(target_feature = "aes")
+                        && cfg!(target_feature = "pclmulqdq")
+                        && cfg!(target_feature = "sse4.2")
+                        && cfg!(not(target_os = "none"))
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -69,7 +78,7 @@ impl Backend {
                 }
             }
             Backend::Avx512Orch => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", feature = "std"))]
                 {
                     std::is_x86_feature_detected!("avx512f")
                         && std::is_x86_feature_detected!("avx512bw")
@@ -79,18 +88,38 @@ impl Backend {
                         && std::is_x86_feature_detected!("vpclmulqdq")
                         && std::is_x86_feature_detected!("sse4.2")
                 }
+                #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use SIMD only if enabled at compile time.
+                    cfg!(target_feature = "avx512f")
+                        && cfg!(target_feature = "avx512bw")
+                        && cfg!(target_feature = "avx512vl")
+                        && cfg!(target_feature = "avx512vbmi")
+                        && cfg!(target_feature = "vaes")
+                        && cfg!(target_feature = "vpclmulqdq")
+                        && cfg!(target_feature = "sse4.2")
+                        && cfg!(not(target_os = "none"))
+                }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
                     false
                 }
             }
             Backend::NeonCrypto => {
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", feature = "std"))]
                 {
                     std::arch::is_aarch64_feature_detected!("neon")
                         && std::arch::is_aarch64_feature_detected!("aes")
                         && std::arch::is_aarch64_feature_detected!("crc")
                         && std::arch::is_aarch64_feature_detected!("pmull")
+                }
+                #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use NEON crypto only if enabled at compile time.
+                    cfg!(target_feature = "neon")
+                        && cfg!(target_feature = "aes")
+                        && cfg!(target_feature = "crc")
+                        && cfg!(target_feature = "pmull")
                 }
                 #[cfg(not(target_arch = "aarch64"))]
                 {
@@ -102,6 +131,7 @@ impl Backend {
 
     /// Fastest backend supported on this CPU.
     /// All core backends supported on this CPU.
+    #[cfg(feature = "std")]
     pub fn supported_all() -> Vec<Backend> {
         Self::ALL.into_iter().filter(|b| b.supported()).collect()
     }
@@ -403,21 +433,21 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::encrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
                 unreachable_portable_enc(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
@@ -442,21 +472,21 @@ impl N6Key {
                 }
             }
             Backend::Avx2Aesni => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx2::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::Avx512Orch => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
                 // SAFETY: resolve() confirmed the required CPU features.
                 unsafe {
                     x86::avx512::decrypt_blocks(self, blocks, start_idx)
                 }
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
                 unreachable_portable_dec(self, blocks, start_idx);
             }
             Backend::NeonCrypto => {
@@ -488,11 +518,11 @@ impl N6Key {
             return;
         }
         match backend.resolve() {
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
             Backend::Avx512Orch => unsafe {
                 x86::avx512::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
             Backend::Avx2Aesni => unsafe {
                 x86::avx2::ctr_xor_copy(self, nonce, tag, start_idx, src, dst);
             },
@@ -813,6 +843,7 @@ pub fn scalar_phase_128_portable(seed0: u64, seed1: u64, idx: u64) -> [u8; 16] {
 }
 
 /// Full 1024x1024 input-bit -> output-bit dependency check.
+#[cfg(feature = "std")]
 /// Returns `(complete_output_bits, min_inputs_any_output_depends_on, incomplete_output_bits)`.
 pub fn bit_dependency_1024(
     enc_rounds: &(dyn Fn(&mut [u8; BLOCK_LEN], usize) + Sync),
@@ -1005,7 +1036,7 @@ pub mod portable {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
     use crate::sha256;

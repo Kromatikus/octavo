@@ -45,11 +45,19 @@ impl PolyvalBackend {
         match self {
             PolyvalBackend::Portable => true,
             PolyvalBackend::Pclmul => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", feature = "std"))]
                 {
                     std::is_x86_feature_detected!("pclmulqdq")
                         && std::is_x86_feature_detected!("sse2")
                         && std::is_x86_feature_detected!("sse4.1")
+                }
+                #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use SIMD only if enabled at compile time.
+                    cfg!(target_feature = "pclmulqdq")
+                        && cfg!(target_feature = "sse2")
+                        && cfg!(target_feature = "sse4.1")
+                        && cfg!(not(target_os = "none"))
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -57,12 +65,21 @@ impl PolyvalBackend {
                 }
             }
             PolyvalBackend::Avx2Vpclmul => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", feature = "std"))]
                 {
                     std::is_x86_feature_detected!("pclmulqdq")
                         && std::is_x86_feature_detected!("vpclmulqdq")
                         && std::is_x86_feature_detected!("avx2")
                         && std::is_x86_feature_detected!("sse4.1")
+                }
+                #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use SIMD only if enabled at compile time.
+                    cfg!(target_feature = "pclmulqdq")
+                        && cfg!(target_feature = "vpclmulqdq")
+                        && cfg!(target_feature = "avx2")
+                        && cfg!(target_feature = "sse4.1")
+                        && cfg!(not(target_os = "none"))
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -70,12 +87,21 @@ impl PolyvalBackend {
                 }
             }
             PolyvalBackend::Avx512Vpclmul => {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(all(target_arch = "x86_64", feature = "std"))]
                 {
                     std::is_x86_feature_detected!("pclmulqdq")
                         && std::is_x86_feature_detected!("vpclmulqdq")
                         && std::is_x86_feature_detected!("avx512f")
                         && std::is_x86_feature_detected!("sse4.1")
+                }
+                #[cfg(all(target_arch = "x86_64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use SIMD only if enabled at compile time.
+                    cfg!(target_feature = "pclmulqdq")
+                        && cfg!(target_feature = "vpclmulqdq")
+                        && cfg!(target_feature = "avx512f")
+                        && cfg!(target_feature = "sse4.1")
+                        && cfg!(not(target_os = "none"))
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -83,11 +109,18 @@ impl PolyvalBackend {
                 }
             }
             PolyvalBackend::ArmPmull => {
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", feature = "std"))]
                 {
                     std::arch::is_aarch64_feature_detected!("neon")
                         && std::arch::is_aarch64_feature_detected!("aes")
                         && std::arch::is_aarch64_feature_detected!("pmull")
+                }
+                #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+                {
+                    // no_std: no runtime CPU detection; use PMULL only if enabled at compile time.
+                    cfg!(target_feature = "neon")
+                        && cfg!(target_feature = "aes")
+                        && cfg!(target_feature = "pmull")
                 }
                 #[cfg(not(target_arch = "aarch64"))]
                 {
@@ -122,6 +155,7 @@ impl PolyvalBackend {
     }
 
     /// All backends supported on this CPU.
+    #[cfg(feature = "std")]
     pub fn supported_all() -> Vec<Self> {
         Self::ALL.into_iter().filter(|b| b.supported()).collect()
     }
@@ -237,13 +271,13 @@ pub fn polyval_parts_with_backend(
 ) -> [u8; 16] {
     match backend.resolve() {
         PolyvalBackend::Portable => polyval_parts_portable(key, parts),
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
         PolyvalBackend::Pclmul | PolyvalBackend::Avx2Vpclmul | PolyvalBackend::Avx512Vpclmul => {
             unsafe { x86::run(backend.resolve(), key, parts) }
         }
         #[cfg(target_arch = "aarch64")]
         PolyvalBackend::ArmPmull => unsafe { arm::run(key, parts) },
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
         PolyvalBackend::Pclmul | PolyvalBackend::Avx2Vpclmul | PolyvalBackend::Avx512Vpclmul => {
             polyval_parts_portable(key, parts)
         }
@@ -309,7 +343,7 @@ impl Polyval {
                 }
                 self.state = store_le_u64x2(y);
             }
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
             PolyvalBackend::Pclmul
             | PolyvalBackend::Avx2Vpclmul
             | PolyvalBackend::Avx512Vpclmul => {
@@ -319,7 +353,7 @@ impl Polyval {
             PolyvalBackend::ArmPmull => {
                 self.state = unsafe { arm::run_with_state(&self.key, &self.state, &[data]) };
             }
-            #[cfg(not(target_arch = "x86_64"))]
+            #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none"))))]
             PolyvalBackend::Pclmul
             | PolyvalBackend::Avx2Vpclmul
             | PolyvalBackend::Avx512Vpclmul => {
@@ -344,7 +378,7 @@ impl Drop for Polyval {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(target_os = "none")))]
 mod x86 {
     use super::{reduce, wipe_bytes, wipe_u64, PolyvalBackend};
     use core::arch::x86_64::*;
@@ -642,7 +676,7 @@ mod arm {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
 

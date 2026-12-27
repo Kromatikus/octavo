@@ -46,7 +46,7 @@ impl fmt::Display for AeadError {
     }
 }
 
-impl std::error::Error for AeadError {}
+impl core::error::Error for AeadError {}
 
 #[inline(always)]
 pub(crate) fn wipe_bytes(buf: &mut [u8]) {
@@ -174,6 +174,7 @@ impl N6Aead {
     }
 
     /// Seal `plaintext` into a detached `(tag, ciphertext)` pair using explicit backends.
+    #[cfg(feature = "std")]
     pub fn seal_detached_with_backend(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -248,6 +249,7 @@ impl N6Aead {
 
     /// Decrypt and authenticate a detached `(tag, ciphertext)` pair using explicit backends.
     /// Never releases unauthenticated plaintext.
+    #[cfg(feature = "std")]
     pub fn open_detached_with_backend(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -263,11 +265,13 @@ impl N6Aead {
     }
 
     /// Seal `plaintext` into a self-contained `SN6C` wire blob using the best supported backends.
+    #[cfg(feature = "std")]
     pub fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
         self.seal_with_backend(nonce, aad, plaintext, Backend::best(), PolyvalBackend::best())
     }
 
     /// Seal `plaintext` into an `SN6C` wire blob using explicit backends.
+    #[cfg(feature = "std")]
     pub fn seal_with_backend(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -293,11 +297,13 @@ impl N6Aead {
     }
 
     /// Open and authenticate an `SN6C` wire blob using the best supported backends.
+    #[cfg(feature = "std")]
     pub fn open(&self, aad: &[u8], blob: &[u8]) -> Result<Vec<u8>, AeadError> {
         self.open_with_backend(aad, blob, Backend::best(), PolyvalBackend::best())
     }
 
     /// Open and authenticate an `SN6C` wire blob using explicit backends.
+    #[cfg(feature = "std")]
     pub fn open_with_backend(
         &self,
         aad: &[u8],
