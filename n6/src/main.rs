@@ -94,10 +94,55 @@ Notes:
     process::exit(2);
 }
 
+#[cfg(not(any(unix, windows)))]
+compile_error!("octavo-n6 CLI requires unix or windows for OS randomness");
+
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
-    f.read_exact(buf).map_err(|e| format!("read /dev/urandom: {}", e))?;
-    Ok(())
+    #[cfg(unix)]
+    {
+        let mut f = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {}", e))?;
+        f.read_exact(buf).map_err(|e| format!("read /dev/urandom: {}", e))?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        // BCryptGenRandom with a NULL algorithm handle is only valid together with
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG.
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut core::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+
+        let len = u32::try_from(buf.len())
+            .map_err(|_| "random buffer exceeds u32::MAX".to_string())?;
+        if len == 0 {
+            return Ok(());
+        }
+        // SAFETY: buf is a valid, writable slice of len bytes, and a NULL algorithm
+        // handle is permitted with BCRYPT_USE_SYSTEM_PREFERRED_RNG.
+        let status = unsafe {
+            BCryptGenRandom(
+                core::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                len,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err(format!(
+                "BCryptGenRandom failed (NTSTATUS 0x{:08X})",
+                status as u32
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn random_hex(nbytes: usize) -> Result<String, String> {

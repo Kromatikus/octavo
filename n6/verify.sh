@@ -5,20 +5,30 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 unset CARGO_TARGET_DIR
-export PATH="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin:$PATH"
+# Prefer the lab's pinned toolchain when it is installed; otherwise use whatever
+# cargo/rustc is already on PATH.
+LAB_TOOLCHAIN_BIN="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin"
+if [ -d "$LAB_TOOLCHAIN_BIN" ]; then
+    export PATH="$LAB_TOOLCHAIN_BIN:$PATH"
+fi
 export RUSTFLAGS="-D warnings"
 export RUSTDOCFLAGS="-D warnings"
 
-echo "=== [1/6] x86_64 cargo test (debug) ==="
+echo "=== [1/8] x86_64 cargo test (debug) ==="
 cargo test
 
-echo "=== [2/6] x86_64 cargo test (release) ==="
+echo "=== [2/8] x86_64 cargo test (release) ==="
 cargo test --release
 
-echo "=== [3/6] cargo doc --no-deps (-D warnings) ==="
+echo "=== [3/8] Octavo Mini and no_std checks ==="
+cargo test --release --all-targets --features mini
+cargo check --no-default-features
+cargo check --no-default-features --features mini
+
+echo "=== [4/8] cargo doc --no-deps (-D warnings) ==="
 cargo doc --no-deps
 
-echo "=== [4/6] ARM64 cross-compile + QEMU test suite + selftest ==="
+echo "=== [5/8] ARM64 cross-compile + QEMU test suite + selftest ==="
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 cargo build --release --target aarch64-unknown-linux-gnu
 QEMU_BIN="$(command -v qemu-aarch64-static || command -v qemu-aarch64)"
@@ -29,7 +39,7 @@ echo "Using QEMU: $QEMU_BIN"
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="$QEMU_BIN -L /usr/aarch64-linux-gnu -cpu max" \
     cargo test --release --target aarch64-unknown-linux-gnu
 
-echo "=== [5/6] CLI round-trip, tamper rejection, and hear WAV smoke test ==="
+echo "=== [6/8] CLI round-trip, tamper rejection, and hear WAV smoke test ==="
 BIN="$ROOT/target/release/octavo-n6"
 "$BIN" selftest
 
@@ -94,7 +104,9 @@ with wave.open('$TMPDIR/n6_fluid_demo.wav', 'rb') as w:
     assert samples[0] == 0 and samples[-1] == 0
 "
 
-echo "=== [6/6] ALL VERIFICATION CHECKS PASSED ==="
+echo "=== [7/8] hear --sid WAV smoke test ==="
 
 "$BIN" hear --sid --out "$TMPDIR/smoke_sid.wav"
 test -s "$TMPDIR/smoke_sid.wav"
+
+echo "=== [8/8] ALL VERIFICATION CHECKS PASSED ==="

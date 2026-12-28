@@ -6,6 +6,61 @@ list of every historical revision; the N2 history remains in
 
 **Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
 
+## n6-v1.1.2 — Windows CLI randomness and housekeeping
+
+- **Windows CLI randomness:** `octavo-n6` filled random nonces and `SN6P` salts by
+  reading `/dev/urandom`, so on Windows random-nonce `enc`, passphrase `enc` and
+  `hear` without `--nonce-hex` failed. On Windows the CLI now calls
+  `BCryptGenRandom` (system-preferred RNG) through a direct `bcrypt` declaration,
+  with no new dependency; Unix still reads `/dev/urandom` unchanged. A buffer
+  longer than `u32::MAX` bytes is refused, and a non-zero `NTSTATUS` is reported
+  as an error. Other operating systems now fail at compile time instead of
+  returning an unfilled buffer. Output format, wire format and frozen KATs are
+  unchanged.
+- **Housekeeping:** `n6/Cargo.toml` declares `rust-version = "1.89"` (the README
+  minimum); `n6/README.md` says 56/56 tests instead of 55/55; the duplicate
+  `"aes"` is removed from two `target_feature` attributes in `n6/src/arm.rs`;
+  `n6/verify.sh` also runs `cargo test --release --all-targets --features mini`
+  and `cargo check --no-default-features` (plain and `--features mini`), and its
+  pinned lab toolchain `PATH` entry is only used when that directory exists.
+  This changelog gains the missing `n6-v1.1.0` and `n6-v1.1.1` entries.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
+## n6-v1.1.1 — Octavo Mini speed-ups
+
+- **100% wire-compatible** with earlier N6 releases: output is byte-identical and
+  the wire format and frozen KATs are unchanged.
+- **8-block round-outer batching (Octavo Mini):** each round's key material is
+  derived once per batch of up to 8 blocks, and Mini CTR uses an 8-block (1 KiB)
+  keystream buffer. Mini `seal`/`open` are about 1.5–1.8× faster on 1–16 KiB
+  packets than in `n6-v1.1.0`.
+- **Hoisted `EN` sub-key:** Mini `open` derives the `EN` sub-key once per call
+  instead of once per 8 KiB tile.
+- **256-byte portable POLYVAL nibble table:** a 16 × 128-bit 4-bit table, built
+  with shifts and XORs and zeroized on drop. Standalone portable POLYVAL is about
+  1.85× faster; `Polyval` grows from 33 B to 296 B. Applies to the portable
+  backend in every build, not only `mini`.
+- **Crate version:** `octavo-n6` is `1.1.1`.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
+## n6-v1.1.0 — `no_std` support and Octavo Mini low-RAM mode
+
+- **`no_std` support:** the N6 core builds without `std`
+  (`--no-default-features`); `std` stays the default, and there are no API, wire
+  format or KAT changes.
+- **Octavo Mini:** an opt-in `mini` feature (first named `compact`, renamed before
+  release) for small microcontrollers. `N6Key` stores only the key, nonce and a
+  small schedule tail and regenerates per-round material on the fly; `N6Aead`
+  stores only the 32-byte master key and re-derives its sub-keys per operation.
+  Only the portable backend is compiled. Byte-identical output, zero external
+  dependencies, and it also works with the default `std` build.
+- **Size:** stored `N6Aead` drops from 38,064 B to 32 B and `N6Key` from
+  12,688 B to 448 B.
+
+**Octavo is still homemade; for real secrets use AES-GCM-SIV, age, or libsodium.**
+
 ## n6-v1.0.2 — Turbo N6 v2 (wire-compatible speedups, `--key-env` / `--key-file`)
 
 - **100% wire-compatible** with `n6-v1.0.0` and `n6-v1.0.1`: `SN6C`, `SN6F`,

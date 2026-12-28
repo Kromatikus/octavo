@@ -114,7 +114,7 @@ cross-compile with the QEMU test suite and `selftest`, and CLI smoke checks
 (SN6F round trip, parallel vs single-thread byte identity, SN6P+SN6C via
 stdin/stdout, tamper rejection with no output left behind, fluid and SID WAV checks).
 
-On the lab machine (8-core Intel Xeon, AVX-512/VAES): 55/55 tests pass on x86_64
+On the lab machine (8-core Intel Xeon, AVX-512/VAES): 56/56 tests pass on x86_64
 in debug and in release, and 49/49 under ARM64 QEMU; `cargo doc` is clean; zero warnings.
 
 ## Speed (lab machine, `octavo-n6 bench`, best backends)

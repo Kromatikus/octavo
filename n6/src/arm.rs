@@ -45,7 +45,7 @@ pub(crate) mod neon {
         (plo, phi)
     }
 
-    #[target_feature(enable = "neon,aes,crc,aes")]
+    #[target_feature(enable = "neon,aes,crc")]
     #[inline(never)]
     pub unsafe fn encrypt_blocks(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
         let zero = vdupq_n_u8(0);
@@ -88,7 +88,7 @@ pub(crate) mod neon {
         }
     }
 
-    #[target_feature(enable = "neon,aes,crc,aes")]
+    #[target_feature(enable = "neon,aes,crc")]
     #[inline(never)]
     pub unsafe fn decrypt_blocks(key: &N6Key, blocks: &mut [[u8; BLOCK_LEN]], start_idx: u64) {
         let zero = vdupq_n_u8(0);
